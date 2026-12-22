@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#151a24">
+<meta name="description" content="間取りを自由に描いて、身長175cmの目線で3Dの家の中を歩ける間取りシミュレータ。made by hiro">
+<title>MADORI WALK ～間取り3Dシミュレータ～</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- タイトル -->
+  <section id="title" class="screen">
+    <div class="title-bg"></div>
+    <div class="title-box">
+      <div class="logo-house"><span></span></div>
+      <h1 class="logo">MADORI<b>WALK</b></h1>
+      <p class="subtitle">間取り3Dシミュレータ</p>
+      <p class="desc">図面を自由に描いて、<br>身長175cmの目線で家の中を歩こう。</p>
+      <button id="btnStart" class="btn primary big">はじめる</button>
+      <p id="threeWarn" class="warn">※3D表示用のThree.jsを読み込めませんでした。通信を確認してね（図面づくりは使えます）</p>
+      <p class="credit">made by <a href="https://github.com/h1ro223" target="_blank" rel="noopener">hiro / ヒロ</a></p>
+    </div>
+  </section>
+
+  <!-- 図面エディタ -->
+  <section id="editor" class="screen">
+    <header id="topbar">
+      <div class="tb-left">
+        <button id="btnMenu" class="icon-btn" title="メニュー">☰</button>
+        <div id="floorTabs"></div>
+        <label class="fc">階数<select id="floorCount"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+        <span id="planName"></span>
+      </div>
+      <div class="tb-right">
+        <button id="btnUndo" class="icon-btn" title="元に戻す">↶</button>
+        <button id="btnRedo" class="icon-btn" title="やり直す">↷</button>
+        <button id="btnOmakase" class="btn accent">🎲<span class="lbl"> おまかせ</span></button>
+        <button id="btnWalk" class="btn primary">🚶<span class="lbl"> 3Dで歩く</span><span class="lbl-s"> 3D</span></button>
+      </div>
+    </header>
+    <div id="workspace">
+      <nav id="toolbar"></nav>
+      <div id="canvasWrap">
+        <canvas id="plan"></canvas>
+        <div id="areaInfo"></div>
+      </div>
+      <aside id="sidepanel">
+        <div id="palette"></div>
+        <div id="props"></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 3D -->
+  <section id="walk" class="screen">
+    <div id="glWrap"></div>
+    <div id="crosshair"></div>
+    <div id="prompt"></div>
+    <div id="clickToStart">🖱 クリックで操作スタート</div>
+    <div id="walkTop">
+      <button id="btnBack" class="btn">📐<span class="lbl"> 図面に戻る</span></button>
+      <div id="floorLabel">1F</div>
+      <div class="wt-right">
+        <button id="btnTime" class="btn">☀ 昼</button>
+        <button id="btnWalkHelp" class="icon-btn" title="操作説明">？</button>
+        <button id="btnWalkMenu" class="icon-btn" title="設定">⚙</button>
+      </div>
+    </div>
+    <div id="pcHelp">WASD 移動 ／ Shift ダッシュ ／ スペース アクション ／ ホイール・数字 家具選択 ／ 左クリック 設置 ／ 右クリック 撤去 ／ R 回転 ／ T 昼夜 ／ M 図面へ</div>
+    <div id="hbName"></div>
+    <div id="hotbar"></div>
+    <div id="touchUI">
+      <div id="stick"><div id="stickKnob"></div></div>
+      <div id="touchBtns">
+        <button id="tAction" class="tbig">アクション</button>
+        <button id="tPlace">設置</button>
+        <button id="tRemove">撤去</button>
+        <button id="tRotate">回転</button>
+        <button id="tRun">ダッシュ</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
+  <div id="toast"></div>
+  <input type="file" id="fileIn" accept=".json,application/json" hidden>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="./script.js"></script>
+</body>
+</html>
