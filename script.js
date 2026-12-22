@@ -78,7 +78,7 @@ const FURN = {
   dtable:   { n: 'ダイニングテーブル', cat: 'テーブル', i: '🍽️', w: 140, d: 80, h: 72, c: '#9b6b3f', p: 'floor', srf: true },
   ltable:   { n: 'ローテーブル', cat: 'テーブル', i: '🟫', w: 100, d: 50, h: 40, c: '#7a5233', p: 'floor', srf: true },
   zataku:   { n: '座卓', cat: 'テーブル', i: '🍵', w: 120, d: 75, h: 33, c: '#5a3a22', p: 'floor', srf: true },
-  kotatsu:  { n: 'こたつ', cat: 'テーブル', i: '🔥', w: 80, d: 80, h: 40, c: '#b5523b', p: 'floor', srf: true, act: 'kotatsu' },
+  kotatsu:  { n: 'こたつ', cat: 'テーブル', i: '🔥', w: 80, d: 80, h: 40, c: '#b5523b', p: 'floor', srf: true, act: 'kotatsu', pad: [16, 16] },
   desk:     { n: 'デスク', cat: 'テーブル', i: '🗒️', w: 120, d: 60, h: 72, c: '#e8e2d8', p: 'floor', srf: true },
   tv:       { n: 'テレビ', cat: '家電', i: '📺', w: 150, d: 42, h: 122, c: '#3a2b20', p: 'floor', act: 'tv' },
   pc:       { n: 'パソコン', cat: '家電', i: '💻', w: 60, d: 28, h: 46, c: '#222428', p: 'surface', act: 'pc' },
@@ -101,12 +101,12 @@ const FURN = {
   pendant:  { n: 'ペンダントライト', cat: '照明', i: '🏮', w: 36, d: 36, h: 70, c: '#2d2d2d', p: 'ceil', act: 'light' },
   switch:   { n: '照明スイッチ', cat: '照明', i: '🎚️', w: 8, d: 2, h: 12, c: '#f5f5f0', p: 'wall', act: 'switch', e: 115 },
   rug:      { n: 'ラグ', cat: 'インテリア', i: '🟪', w: 200, d: 140, h: 1, c: '#8b7aa8', p: 'floor', rug: true, nocol: true },
-  plant:    { n: '観葉植物', cat: 'インテリア', i: '🪴', w: 45, d: 45, h: 125, c: '#3f7a3a', p: 'floor' },
-  curtain:  { n: 'カーテン', cat: 'インテリア', i: '🎐', w: 180, d: 14, h: 235, c: '#c9b48f', p: 'floor', act: 'curtain', nocol: true },
+  plant:    { n: '観葉植物', cat: 'インテリア', i: '🪴', w: 45, d: 45, h: 125, c: '#3f7a3a', p: 'floor', pad: [14, 14] },
+  curtain:  { n: 'カーテン', cat: 'インテリア', i: '🎐', w: 180, d: 14, h: 235, c: '#c9b48f', p: 'floor', act: 'curtain', nocol: true, pad: [5, 2] },
   clock:    { n: '掛け時計', cat: 'インテリア', i: '🕒', w: 32, d: 5, h: 32, c: '#3b3b3b', p: 'wall', e: 185 },
   painting: { n: '絵画', cat: 'インテリア', i: '🖼️', w: 64, d: 4, h: 48, c: '#6b4a2b', p: 'wall', e: 130 },
   piano:    { n: 'ピアノ', cat: 'インテリア', i: '🎹', w: 150, d: 62, h: 122, c: '#141414', p: 'floor', act: 'piano' },
-  butsudan: { n: '仏壇', cat: '和室', i: '🪔', w: 60, d: 48, h: 125, c: '#3a2414', p: 'floor', act: 'bell' },
+  butsudan: { n: '仏壇', cat: '和室', i: '🪔', w: 60, d: 48, h: 125, c: '#3a2414', p: 'floor', act: 'bell', pad: [18, 0] },
 };
 const FURN_ORDER = Object.keys(FURN);
 const FURN_CATS = ['座る', 'テーブル', '家電', '水回り', '寝具', '収納', '照明', 'インテリア', '和室'];
@@ -152,6 +152,12 @@ function mkFurn(t, x, y, r, extra) {
 }
 function fpOf(f) { const d = FURN[f.t]; return f.r % 2 ? { w: d.d, h: d.w } : { w: d.w, h: d.d }; }
 function furnRect(f) { const s = fpOf(f); return { x: f.x - s.w / 2, y: f.y - s.h / 2, w: s.w, h: s.h }; }
+/* 葉や扉などのはみ出しを含めた範囲（家具を置く時の判定用） */
+function padRect(f) {
+  const R = furnRect(f), p = FURN[f.t].pad; if (!p) return R;
+  const px = f.r % 2 ? p[1] : p[0], py = f.r % 2 ? p[0] : p[1];
+  return { x: R.x - px, y: R.y - py, w: R.w + px * 2, h: R.h + py * 2 };
+}
 function tatami(w, h) { return (w * h) / 16200; } // 1畳≒1.62㎡
 function fmtM(cm) { return (cm / 100).toFixed(2) + 'm'; }
 
@@ -553,6 +559,14 @@ function wallItemPos(o, c, along, inw, t) {
   const off = WALL_T / 2 + FURN[t].d / 2 + 0.5;
   return o === 'h' ? { x: along, y: c + inw * off, r: rotFacing(o, inw) } : { x: c + inw * off, y: along, r: rotFacing(o, inw) };
 }
+/* 角の壁に食い込まないように、壁に沿った位置を内側へ寄せる */
+function awayFromCorner(fi, o, c, along, inw, t) {
+  let r = null;
+  for (const d of [0, 3, -3]) { r = o === 'h' ? roomAt(fi, along + d, c + inw * 3) : roomAt(fi, c + inw * 3, along + d); if (r) break; }
+  if (!r) return along;
+  const a = o === 'h' ? r.x : r.y, len = o === 'h' ? r.w : r.h, m = WALL_T / 2 + FURN[t].w / 2 + 1;
+  return len < m * 2 ? along : clamp(along, a + m, a + len - m);
+}
 /* 壁の開口（ドア・窓）と重なっていないか */
 function wallSpotFree(fi, o, c, along, half, y0, y1) {
   const F = plan.floors[fi];
@@ -575,13 +589,15 @@ function makeSwitchFor(fi, room) {
   const F = plan.floors[fi]; const tries = [];
   for (const d of F.doors) { const e = doorEdge(d, room); if (!e) continue; const al = lineAlong(d); for (const sg of [1, -1]) tries.push({ e, along: al + sg * (d.w / 2 + 16) }); }
   for (const e of roomEdges(room)) for (const k of [0.15, 0.5, 0.85]) tries.push({ e, along: e.a + (e.b - e.a) * k });
-  for (const t of tries) {
+  const hidden = (sw) => F.furn.some((f) => FURN[f.t].p === 'floor' && !FURN[f.t].rug && f.e + FURN[f.t].h > 110 && rectsOverlap(padRect(f), furnRect(sw), -1.5));
+  for (const [t, strict] of tries.map((t) => [t, true]).concat(tries.map((t) => [t, false]))) { // 空いている場所がなければ重なりを許す
     const { e, along } = t; if (along < e.a + 12 || along > e.b - 12) continue;
     const kind = (() => { const a = e.o === 'h' ? roomAt(fi, along, e.c - 1) : roomAt(fi, e.c - 1, along); const b = e.o === 'h' ? roomAt(fi, along, e.c + 1) : roomAt(fi, e.c + 1, along); return wallKind(a, b); })();
     if (kind !== 'full') continue;
     if (!wallSpotFree(fi, e.o, e.c, along, 5, 110, 130)) continue;
     const p = wallItemPos(e.o, e.c, along, e.inw, 'switch');
-    const sw = mkFurn('switch', p.x, p.y, p.r); F.furn.push(sw); return sw;
+    const sw = mkFurn('switch', p.x, p.y, p.r); if (strict && hidden(sw)) continue;
+    F.furn.push(sw); return sw;
   }
   return null;
 }
@@ -608,13 +624,13 @@ function doorZones(fi, room) {
 }
 function furnFits(fi, room, f, opt) {
   opt = opt || {};
-  const D = FURN[f.t]; const R = furnRect(f);
+  const D = FURN[f.t]; const R = padRect(f);
   const inner = { x: room.x + WALL_T / 2, y: room.y + WALL_T / 2, w: room.w - WALL_T, h: room.h - WALL_T };
   if (R.x < inner.x - 0.5 || R.y < inner.y - 0.5 || R.x + R.w > inner.x + inner.w + 0.5 || R.y + R.h > inner.y + inner.h + 0.5) return false;
   if (D.p === 'ceil' || D.p === 'wall') return true;
   const F = plan.floors[fi];
   if (!D.rug) {
-    for (const o of F.furn) { const OD = FURN[o.t]; if (o.id === f.id || OD.rug || OD.p !== 'floor' && OD.p !== 'surface') continue; if (OD.p === 'surface' && o.e > 0) continue; if (rectsOverlap(R, furnRect(o), -1)) return false; } // 1cm以上すき間をあける
+    for (const o of F.furn) { const OD = FURN[o.t]; if (o.id === f.id || OD.rug || OD.p !== 'floor' && OD.p !== 'surface') continue; if (OD.p === 'surface' && o.e > 0) continue; if (rectsOverlap(R, padRect(o), -1)) return false; } // 1cm以上すき間をあける
     if (!opt.ignoreDoors) for (const z of doorZones(fi, room)) if (rectsOverlap(R, z, 1)) return false;
   }
   for (const s of F.stairs) if (rectsOverlap(R, stairRect(s), 1)) return false;
@@ -624,12 +640,12 @@ function furnFits(fi, room, f, opt) {
 }
 /* 部屋の壁ぞい・中央などに置く候補を作る */
 function wallCands(area, t, side, mode) {
-  const d = FURN[t], ins = WALL_T / 2 + 1, out = [];
+  const d = FURN[t], ins = WALL_T / 2 + 1, out = [], [px, pz] = d.pad || [0, 0];
   const sides = side === 'any' ? shuffle(['n', 's', 'e', 'w']) : Array.isArray(side) ? side : [side];
   for (const s of sides) {
     const r = { n: 0, w: 1, s: 2, e: 3 }[s];
     const horiz = s === 'n' || s === 's';
-    const len = horiz ? area.w : area.h, half = d.w / 2;
+    const len = horiz ? area.w : area.h, half = d.w / 2 + px;
     const lo = (horiz ? area.x : area.y) + ins + half, hi = (horiz ? area.x + area.w : area.y + area.h) - ins - half;
     if (hi < lo) continue;
     const list = [];
@@ -637,10 +653,11 @@ function wallCands(area, t, side, mode) {
     else { const mid = (lo + hi) / 2; list.push(mid); for (let k = 1; k <= 30; k++) { list.push(mid - k * 10, mid + k * 10); } }
     for (const v of list) {
       if (v < lo - 0.1 || v > hi + 0.1) continue;
-      if (s === 'n') out.push({ x: v, y: area.y + ins + d.d / 2, r });
-      if (s === 's') out.push({ x: v, y: area.y + area.h - ins - d.d / 2, r });
-      if (s === 'w') out.push({ x: area.x + ins + d.d / 2, y: v, r });
-      if (s === 'e') out.push({ x: area.x + area.w - ins - d.d / 2, y: v, r });
+      const back = ins + d.d / 2 + pz;
+      if (s === 'n') out.push({ x: v, y: area.y + back, r });
+      if (s === 's') out.push({ x: v, y: area.y + area.h - back, r });
+      if (s === 'w') out.push({ x: area.x + back, y: v, r });
+      if (s === 'e') out.push({ x: area.x + area.w - back, y: v, r });
     }
     void len;
   }
@@ -721,7 +738,7 @@ function edRender() {
     if (p.o === 'h') { const [x0, y0] = w2s(p.a, p.c); c.fillRect(x0, y0 - tt / 2, (p.b - p.a) * s, tt); }
     else { const [x0, y0] = w2s(p.c, p.a); c.fillRect(x0 - tt / 2, y0, tt, (p.b - p.a) * s); }
   }
-  for (const w of F.windows) drawWindow(c, w, s);
+  for (const w of F.windows) { c.globalAlpha = winOnWall(ED.fi, w) ? 1 : 0.3; drawWindow(c, w, s); } c.globalAlpha = 1; // 3Dに出ない窓は薄く
   for (const d of F.doors) drawDoor(c, d, s);
   const order = { floor: 0, surface: 1, wall: 2, ceil: 3 };
   F.furn.filter((f) => !FURN[f.t].rug).sort((a, b) => order[FURN[a.t].p] - order[FURN[b.t].p] || a.e - b.e).forEach((f) => drawFurnTop(c, f));
@@ -1104,7 +1121,7 @@ function doMove(A, wx, wy) {
     const nl = nearestLine(ED.fi, wx, wy, 60 / ED.view.s + 20); if (nl) { const prev = { o: o.o, x: o.x, y: o.y }; placeOnLine(o, nl); if (A.kind === 'win' && !winOnWall(ED.fi, o)) Object.assign(o, prev); }
   } else if (A.kind === 'furn') {
     const D = FURN[o.t];
-    if (D.p === 'wall') { const nl = nearestLine(ED.fi, wx, wy, 70 / ED.view.s + 30); if (nl) { const p = wallItemPos(nl.line.o, nl.line.c, snapV(nl.along, 5), nl.side, o.t); o.x = p.x; o.y = p.y; o.r = p.r; } }
+    if (D.p === 'wall') { const nl = nearestLine(ED.fi, wx, wy, 70 / ED.view.s + 30); if (nl) { const p = wallItemPos(nl.line.o, nl.line.c, awayFromCorner(ED.fi, nl.line.o, nl.line.c, snapV(nl.along, 5), nl.side, o.t), nl.side, o.t); o.x = p.x; o.y = p.y; o.r = p.r; } }
     else {
       o.x = snapV(A.orig.x + dx, 5); o.y = snapV(A.orig.y + dy, 5);
       if (D.p === 'surface') o.e = surfaceHeightAt(ED.fi, o.x, o.y, o.id);
@@ -1134,7 +1151,7 @@ function openingConflict(it, fi) {
 }
 function makeFurnAt(t, wx, wy) {
   const D = FURN[t];
-  if (D.p === 'wall') { const nl = nearestLine(ED.fi, wx, wy, 70 / ED.view.s + 30); if (!nl) return null; const p = wallItemPos(nl.line.o, nl.line.c, snapV(nl.along, 5), nl.side, t); return mkFurn(t, p.x, p.y, p.r); }
+  if (D.p === 'wall') { const nl = nearestLine(ED.fi, wx, wy, 70 / ED.view.s + 30); if (!nl) return null; const p = wallItemPos(nl.line.o, nl.line.c, awayFromCorner(ED.fi, nl.line.o, nl.line.c, snapV(nl.along, 5), nl.side, t), nl.side, t); return mkFurn(t, p.x, p.y, p.r); }
   const f = mkFurn(t, snapV(wx, 5), snapV(wy, 5), D.p === 'ceil' ? 0 : ED.rot);
   if (D.p === 'surface') f.e = surfaceHeightAt(ED.fi, f.x, f.y);
   return f;
@@ -1696,7 +1713,7 @@ function insideInner(fi, room, f) { const R = furnRect(f); return R.x >= room.x 
 function pushIf(fi, room, f, under) {
   if (!insideInner(fi, room, f)) return null;
   const R = furnRect(f);
-  if (plan.floors[fi].furn.some((o) => o !== under && FURN[o.t].p === 'floor' && !FURN[o.t].rug && rectsOverlap(R, furnRect(o), 0.01))) return null;
+  if (plan.floors[fi].furn.some((o) => o !== under && FURN[o.t].p === 'floor' && !FURN[o.t].rug && rectsOverlap(R, padRect(o), 0.01))) return null;
   plan.floors[fi].furn.push(f); return f;
 }
 function diningSet(fi, r, A) {
@@ -1737,7 +1754,7 @@ function placeWallItem(fi, r, t) {
     if (wallKind(roomAt(fi, ox, oy), roomAt(fi, ix, iy)) !== 'full') continue;
     if (!wallSpotFree(fi, e.o, e.c, al, D.w / 2, D.e, D.e + D.h)) continue;
     const p = wallItemPos(e.o, e.c, al, e.inw, t);
-    const blocked = F.furn.some((f) => FURN[f.t].p !== 'wall' && FURN[f.t].p !== 'ceil' && FURN[f.t].h + f.e > D.e - 5 && Math.hypot(f.x - p.x, f.y - p.y) < (FURN[f.t].w + D.w) / 2 + 10);
+    const blocked = F.furn.some((f) => FURN[f.t].p !== 'wall' && FURN[f.t].p !== 'ceil' && FURN[f.t].h + f.e > D.e - 5 && (Math.hypot(f.x - p.x, f.y - p.y) < (FURN[f.t].w + D.w) / 2 + 10 || rectsOverlap(padRect(f), furnRect(mkFurn(t, p.x, p.y, p.r)), -1)));
     if (blocked) continue;
     const f = mkFurn(t, p.x, p.y, p.r); F.furn.push(f); return f;
   }
@@ -1747,8 +1764,23 @@ function curtainsFor(fi, r) {
   for (const w of plan.floors[fi].windows) {
     if (w.w < 150) continue; const e = roomEdges(r).find((e) => e.o === w.o && Math.abs(e.c - lineCoord(w)) < 1 && lineAlong(w) > e.a && lineAlong(w) < e.b); if (!e) continue;
     const p = wallItemPos(w.o, e.c, lineAlong(w), e.inw, 'curtain');
-    plan.floors[fi].furn.push(mkFurn('curtain', p.x, p.y, p.r, { c: pick(['#c9b48f', '#9fb3c8', '#d9d4c7', '#8fa48a', '#c79a8f']) }));
+    const cur = mkFurn('curtain', p.x, p.y, p.r, { c: pick(['#c9b48f', '#9fb3c8', '#d9d4c7', '#8fa48a', '#c79a8f']) });
+    if (clearForCurtain(fi, r, cur, w.o, e.inw)) plan.floors[fi].furn.push(cur);
   }
+}
+/* カーテンの前の家具を少し手前にずらす。ずらせない時はカーテンを付けない */
+function clearForCurtain(fi, room, cur, o, inw) {
+  const F = plan.floors[fi], C = padRect(cur), moved = [];
+  const hits = F.furn.filter((f) => FURN[f.t].p === 'floor' && !FURN[f.t].rug && rectsOverlap(padRect(f), C, 0.01));
+  for (const f of hits) {
+    const R = padRect(f), carrying = F.furn.some((q) => FURN[q.t].p === 'surface' && inRect(q.x, q.y, furnRect(f)));
+    const d = o === 'h' ? (inw > 0 ? C.y + C.h - R.y : R.y + R.h - C.y) : (inw > 0 ? C.x + C.w - R.x : R.x + R.w - C.x);
+    moved.push([f, f.x, f.y]);
+    if (o === 'h') f.y += inw * Math.ceil(d); else f.x += inw * Math.ceil(d);
+    const onWall = F.furn.some((q) => FURN[q.t].p === 'wall' && f.e + FURN[f.t].h > q.e && f.e < q.e + FURN[q.t].h && rectsOverlap(padRect(f), furnRect(q), -1)); // ずらした先の壁掛けもよける
+    if (carrying || onWall || !furnFits(fi, room, f) || rectsOverlap(padRect(f), C, 0.01)) { for (const [m, x, y] of moved) { m.x = x; m.y = y; } return false; }
+  }
+  return true;
 }
 function furnish(fi, r, o) {
   const P = (t, side, mode, area) => tryPlace(fi, r, t, wallCands(area || r, t, side, mode));
@@ -1800,7 +1832,10 @@ function lightRoom(fi, r, o) {
     let cx = r.x + r.w / 2, cy = r.y + r.h / 2;
     const pd = F.furn.find((f) => f.t === 'pendant' && inRect(f.x, f.y, r));
     if (pd && Math.hypot(pd.x - cx, pd.y - cy) < 120) { if (r.w >= r.h) cx = pd.x < cx ? r.x + r.w * 0.75 : r.x + r.w * 0.25; else cy = pd.y < cy ? r.y + r.h * 0.75 : r.y + r.h * 0.25; }
-    lights.push(mkFurn('ceilinglight', Math.round(cx), Math.round(cy), 0));
+    // 背の高いキッチンの吊り戸などに重なる時は、少しずらす
+    const clear = (x, y) => !F.furn.some((f) => FURN[f.t].p === 'floor' && f.e + FURN[f.t].h > CEIL_H - 13 && rectsOverlap(furnRect(mkFurn('ceilinglight', x, y, 0)), furnRect(f), -2));
+    const spot = [[cx, cy], ...centerCands(r, 0).map((c) => [c.x, c.y])].find(([x, y]) => clear(x, y)) || [cx, cy];
+    lights.push(mkFurn('ceilinglight', Math.round(spot[0]), Math.round(spot[1]), 0));
   }
   for (const l of lights) { F.furn.push(l); autoSwitch(fi, l); }
   F.furn.filter((f) => f.t === 'pendant' && !f.sw && inRect(f.x, f.y, r)).forEach((p) => autoSwitch(fi, p));
@@ -1952,8 +1987,8 @@ const BUILD = {
     CY(g, 19, 4, 0, 61, 0, W, 24); CY(g, 17, 2, 0, 64, 0, FAB(darker(c, 0.6)), 24);
     return g;
   },
-  sofa1(c) { return sofaBuild(c, 1, 86); },
-  sofa3(c) { return sofaBuild(c, 3, 205); },
+  sofa1(c) { return sofaBuild(c, 1, 86, 86); },
+  sofa3(c) { return sofaBuild(c, 3, 205, 90); },
   zabuton(c) { const g = new THREE.Group(); RB(g, 55, 8, 60, 3.5, 0, 0, 0, FAB(c)); SP(g, 1.5, 0, 8, 0, mat('#d8b04a', { r: 0.4 })); return g; },
   dtable(c) {
     const g = new THREE.Group(), W = WOOD(c);
@@ -2029,9 +2064,9 @@ const BUILD = {
     const g = new THREE.Group(), Bd = mat(c, { r: 0.35 });
     RB(g, 60, 92, 60, 2, 0, 0, 0, Bd); B(g, 60, 12, 55, 0, 92, -2, Bd); B(g, 50, 8, 1, 0, 94, 26, mat('#33373d', { r: 0.3 }));
     CY(g, 1.5, 1, 18, 97, 26.5, mat('#4ec3ff', { e: '#4ec3ff', ei: 0.8 }), 10);
-    const ring = addM(g, gTor(20, 2.4, 32), M_CHROME(), 0, 50, 30.5); void ring;
+    const ring = addM(g, gTor(20, 2.4, 32), M_CHROME(), 0, 50, 29.6); void ring;
     const drum = new THREE.Mesh(gCyl(18, 18, 2, 18), mat('#7d8790', { m: 0.6, r: 0.35 })); drum.rotation.x = Math.PI / 2; drum.position.set(0, cm(50), cm(29.6)); g.add(drum);
-    for (let k = 0; k < 3; k++) { const fin = new THREE.Mesh(gBox(26, 3, 1), mat('#c9d3da', { m: 0.5, r: 0.3 })); fin.rotation.z = (k / 3) * Math.PI; fin.position.z = cm(1.2); drum.add(fin); }
+    for (let k = 0; k < 3; k++) { const fin = new THREE.Mesh(gBox(26, 0.3, 3), mat('#c9d3da', { m: 0.5, r: 0.3 })); fin.rotation.y = (k / 3) * Math.PI; fin.position.y = cm(1.1 + k * 0.01); drum.add(fin); }
     const gl = new THREE.Mesh(gCyl(18, 18, 0.6, 24), M_GLASS()); gl.rotation.x = Math.PI / 2; gl.position.set(0, cm(50), cm(31.2)); g.add(gl);
     g.userData.drum = drum; return g;
   },
@@ -2039,7 +2074,7 @@ const BUILD = {
     const g = new THREE.Group(), Bd = mat(c, { r: 0.45 }), top = mat('#e9e7e3', { r: 0.25, m: 0.05 }), dk = mat(darker(c, 0.85), { r: 0.45 });
     B(g, 255, 80, 60, 0, 0, 0, Bd); B(g, 255, 8, 56, 0, 0, -2, M_DARK());
     for (let i = 0; i < 5; i++) { const x = -102 + i * 51; B(g, 49, 60, 1, x, 12, 30.3, dk); B(g, 30, 1.5, 1.5, x, 66, 31.2, M_CHROME()); }
-    B(g, 255, 4, 65, 0, 80, 2, top);
+    B(g, 255, 4, 65, 0, 80, 0, top);
     B(g, 70, 1, 42, -60, 84, 2, mat('#a9b2ba', { m: 0.85, r: 0.25 })); B(g, 62, 0.5, 34, -60, 84.6, 2, mat('#6d767e', { m: 0.8, r: 0.3 }));
     CY(g, 1.8, 28, -60, 84, -22, M_CHROME(), 10); const sp = B(g, 3, 3, 22, -60, 110, -12, M_CHROME()); void sp;
     const water = CY(g, 0.7, 26, -60, 84, -2, M_WATER(), 8); water.visible = false;
@@ -2048,7 +2083,7 @@ const BUILD = {
     B(g, 255, 66, 1, 0, 84, -29.5, mat('#f6f4ef', { map: G3.tex.tile, r: 0.4 }));
     B(g, 80, 35, 48, 55, 175, -8, mat('#dfe2e5', { m: 0.4, r: 0.35 })); B(g, 30, 25, 30, 55, 210, -14, mat('#dfe2e5', { m: 0.4, r: 0.35 }));
     for (const x of [-87, -30]) { B(g, 55, 70, 35, x, 160, -12, Bd); B(g, 53, 68, 1, x, 161, 5.6, dk); B(g, 1.5, 12, 1.5, x + 22, 165, 6.5, M_CHROME()); }
-    B(g, 40, 70, 35, 117, 160, -12, Bd);
+    B(g, 32, 70, 35, 111.5, 160, -12, Bd);
     g.userData.water = water; return g;
   },
   washstand(c) {
@@ -2078,7 +2113,7 @@ const BUILD = {
     // お湯は空の時は底の中に隠しておく
     const water = B(g, 143.6, 1, 63.6, 0, 0, 0, mat('#78c3ea', { op: 0.6, r: 0.05 })); water.position.y = cm(9);
     CY(g, 1.8, 14, 70, 58, -38, M_CHROME(), 10); B(g, 3, 3, 12, 70, 70, -33, M_CHROME());
-    B(g, 22, 10, 12, -55, 58, -36, mat('#f7d86a', { r: 0.5 }));
+    B(g, 22, 10, 12, -55, 58, -34, mat('#f7d86a', { r: 0.5 }));
     g.userData.tw = [{ o: water, p: 'py', a: cm(9), b: cm(48) }];
     return g;
   },
@@ -2196,8 +2231,8 @@ const BUILD = {
     return g;
   },
 };
-function sofaBuild(c, n, W) {
-  const g = new THREE.Group(), F = FAB(c), F2 = FAB(darker(c, 0.88)), L = WOOD('#4a3324'); const D = 90, aw = 18;
+function sofaBuild(c, n, W, D) {
+  const g = new THREE.Group(), F = FAB(c), F2 = FAB(darker(c, 0.88)), L = WOOD('#4a3324'); const aw = 18;
   for (const x of [-(W / 2 - 8), W / 2 - 8]) for (const z of [-(D / 2 - 8), D / 2 - 8]) CY(g, 2, 9, x, 0, z, L, 8, 1.5);
   B(g, W - 0.8, 13.7, D - 0.8, 0, 8.3, 0, F2); // 肘掛け・背もたれと面が重ならないよう少し内側に
   for (const s of [-1, 1]) RB(g, aw, 54, D, 6, s * (W / 2 - aw / 2), 8, 0, F);
@@ -2228,7 +2263,7 @@ function cabinetBuild(c, W, H, D, clothes) {
   const tw = [];
   for (const s of [-1, 1]) {
     const pv = pivot(g, s * W / 2, 6, D / 2 - 2); B(pv, W / 2 - 0.6, H - 8, 2, -s * (W / 4 - 0.3), 0, 1, dk);
-    B(pv, 1.5, clothes ? 30 : 14, 2, -s * (W / 2 - 6), (H - 8) / 2 - (clothes ? 15 : 7), 2.8, M_CHROME());
+    B(pv, 1.5, clothes ? 30 : 14, 2, -s * (W / 2 - 6), (H - 8) / 2 - (clothes ? 15 : 7), 2, M_CHROME());
     tw.push({ o: pv, p: 'ry', a: 0, b: s < 0 ? -1.7 : 1.7 });
   }
   g.userData.tw = tw; return g;
@@ -2806,7 +2841,7 @@ function castCenter(far) { _ray.setFromCamera(_v0, W3.cam); _ray.far = far || 6;
 function rectHits(fi, R, selfE) {
   const pcs = W3.pieces[fi] || [];
   for (const p of pcs) { if (p.y0 > 1) continue; const q = p.o === 'h' ? { x: p.a, y: p.c - WALL_T / 2, w: p.b - p.a, h: WALL_T } : { x: p.c - WALL_T / 2, y: p.a, w: WALL_T, h: p.b - p.a }; if (rectsOverlap(R, q, 1)) return true; }
-  for (const e of W3.furn) { if (e === selfE || e.fi !== fi) continue; const D = FURN[e.f.t]; if (D.rug || D.p === 'ceil' || D.p === 'wall' || (D.p === 'surface' && e.f.e > 0)) continue; if (rectsOverlap(R, furnRect(e.f), 0.01)) return true; }
+  for (const e of W3.furn) { if (e === selfE || e.fi !== fi) continue; const D = FURN[e.f.t]; if (D.rug || D.p === 'ceil' || D.p === 'wall' || (D.p === 'surface' && e.f.e > 0)) continue; if (rectsOverlap(R, padRect(e.f), 0.01)) return true; }
   for (const s of W3.stairs) if (s.fi === fi && rectsOverlap(R, stairRect(s.st), 1)) return true;
   return false;
 }
@@ -2819,7 +2854,8 @@ function computePlacement() {
     if (D.p === 'wall') {
       if (k === 'furn') continue; if (k !== 'wall') return null;
       const pc = ud.piece; if (!pc || pc.kind !== 'full' || Math.abs(n.y) > 0.3) return null;
-      const al = snapV((pc.o === 'h' ? h.point.x : h.point.z) * 100, 5), inw = Math.sign(pc.o === 'h' ? n.z : n.x); if (!inw) return null;
+      const inw = Math.sign(pc.o === 'h' ? n.z : n.x); if (!inw) return null;
+      const al = awayFromCorner(fi, pc.o, pc.c, snapV((pc.o === 'h' ? h.point.x : h.point.z) * 100, 5), inw, t);
       const p = wallItemPos(pc.o, pc.c, al, inw, t); const e = clamp(snapV(h.point.y * 100 - base - D.h / 2, 5), 10, CEIL_H - D.h - 2);
       const rm = roomAt(fi, p.x, p.y);
       return { fi, f: { t, x: p.x, y: p.y, r: p.r, e }, ok: !!rm && wallSpotFree(fi, pc.o, pc.c, al, D.w / 2, e, e + D.h) };
@@ -2839,7 +2875,7 @@ function computePlacement() {
       const x = snapV(h.point.x * 100, 5), y = snapV(h.point.z * 100, 5), f = { t, x, y, r: HB.rot, e: 0 };
       const rm = roomAt(fi, x, y);
       let ok = Math.abs(h.point.y * 100 - base) < 3 && !!rm && rm.type !== 'void';
-      if (ok && !D.rug) ok = !rectHits(fi, furnRect(f));
+      if (ok && !D.rug) ok = !rectHits(fi, padRect(f));
       return { fi, f, ok };
     }
   }
