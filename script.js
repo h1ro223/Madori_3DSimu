@@ -468,7 +468,8 @@ function computeWalls(fi) {
       for (let i = 0; i < cs.length - 1; i++) {
         const a = cs[i], b = cs[i + 1]; if (b - a < 0.5) continue; const m = (a + b) / 2;
         const op = ops.find((o) => o.a < m && o.b > m);
-        const e0 = Math.abs(a - s.a) < 0.1 ? WALL_T / 2 : 0, e1 = Math.abs(b - s.b) < 0.1 ? WALL_T / 2 : 0;
+        const goesOn = (at, key) => segs.some((o) => o !== s && o.kind === s.kind && Math.abs(o[key] - at) < 0.6);
+        const e0 = Math.abs(a - s.a) < 0.1 && !goesOn(s.a, 'b') ? WALL_T / 2 : 0, e1 = Math.abs(b - s.b) < 0.1 && !goesOn(s.b, 'a') ? WALL_T / 2 : 0;
         const mk = (y0, y1) => { if (y1 - y0 > 0.5) pieces.push({ o: g.o, c: g.c, a: a - e0, b: b + e1, y0, y1, A: s.A, B: s.B, kind: s.kind, op: !!op }); };
         if (!op) mk(0, H); else { mk(0, Math.min(op.y0, H)); mk(Math.max(op.y1, 0), H); }
       }
@@ -1699,6 +1700,7 @@ function placeWallItem(fi, r, t) {
   const D = FURN[t]; const F = plan.floors[fi];
   for (const e of shuffle(roomEdges(r))) for (const k of shuffle([0.3, 0.5, 0.7])) {
     const al = Math.round(e.a + (e.b - e.a) * k);
+    if (al - D.w / 2 < e.a + WALL_T / 2 || al + D.w / 2 > e.b - WALL_T / 2) continue; // 角の壁にめり込まないように
     const ox = e.o === 'h' ? al : e.c - e.inw * 3, oy = e.o === 'h' ? e.c - e.inw * 3 : al, ix = e.o === 'h' ? al : e.c + e.inw * 3, iy = e.o === 'h' ? e.c + e.inw * 3 : al;
     if (wallKind(roomAt(fi, ox, oy), roomAt(fi, ix, iy)) !== 'full') continue;
     if (!wallSpotFree(fi, e.o, e.c, al, D.w / 2, D.e, D.e + D.h)) continue;
@@ -1825,13 +1827,14 @@ function initTextures() {
 }
 function mat(color, o) {
   o = o || {};
-  const key = [color, o.map ? o.map.uuid : '', o.r == null ? 0.75 : o.r, o.m || 0, o.e || '', o.ei || 1, o.op == null ? 1 : o.op, o.ds ? 1 : 0, o.basic ? 1 : 0].join('|');
+  const key = [color, o.map ? o.map.uuid : '', o.r == null ? 0.75 : o.r, o.m || 0, o.e || '', o.ei || 1, o.op == null ? 1 : o.op, o.ds ? 1 : 0, o.basic ? 1 : 0, o.low ? 1 : 0].join('|');
   let m = G3.mats.get(key); if (m) return m;
   if (o.basic) m = new THREE.MeshBasicMaterial({ color: lc(color), map: o.map || null });
   else m = new THREE.MeshStandardMaterial({ color: lc(color), roughness: o.r == null ? 0.75 : o.r, metalness: o.m || 0, map: o.map || null });
   if (o.e) { m.emissive = lc(o.e); m.emissiveIntensity = o.ei || 1; }
   if (o.op != null && o.op < 1) { m.transparent = true; m.opacity = o.op; m.depthWrite = false; }
   if (o.ds) m.side = THREE.DoubleSide;
+  if (o.low) m.userData.zfLow = true;
   G3.mats.set(key, m); return m;
 }
 const lc = (c) => new THREE.Color(c).convertSRGBToLinear();
@@ -1934,7 +1937,7 @@ const BUILD = {
   },
   kotatsu(c) {
     const g = new THREE.Group(), W = WOOD('#a2774f');
-    for (const [x, z] of [[-34, -34], [34, -34], [-34, 34], [34, 34]]) B(g, 6, 36, 6, x, 0, z, W);
+    for (const [x, z] of [[-34, -34], [34, -34], [-34, 34], [34, 34]]) B(g, 6, 35.6, 6, x, 0, z, W);
     const futon = ownMat(c, { r: 0.95 }); futon.map = G3.tex.fabric;
     RB(g, 112, 34, 112, 7, 0, 2, 0, futon); RB(g, 86, 3, 86, 1, 0, 37, 0, W);
     const mk = SP(g, 3.5, 20, 42, 10, mat('#f08a24', { r: 0.6 })); SP(g, 3.5, 26, 42, 4, mat('#f08a24', { r: 0.6 })); void mk;
@@ -1954,7 +1957,7 @@ const BUILD = {
     B(g, 70, 15, 1, -36, 12, 20.2, D); B(g, 70, 15, 1, 36, 12, 20.2, D); B(g, 12, 1.2, 1.2, -36, 19, 21, M_CHROME()); B(g, 12, 1.2, 1.2, 36, 19, 21, M_CHROME());
     B(g, 30, 1.5, 20, 0, 39, -4, M_DARK()); B(g, 6, 10, 3, 0, 40, -8, M_DARK());
     B(g, 123.5, 72, 4, 0, 47, -8, M_BLACK());
-    const sc = makeScreen(g, 120, 68, 0, 47 + 36, -5.9, ghost);
+    const sc = makeScreen(g, 120, 68, 0, 47 + 36, -5.6, ghost);
     B(g, 8, 1, 3, 0, 47.5, -5.6, mat('#666', { r: 0.4 }));
     g.userData.screen = sc; return g;
   },
@@ -1962,7 +1965,7 @@ const BUILD = {
     const g = new THREE.Group(), D = mat(c, { r: 0.4, m: 0.2 });
     B(g, 20, 1, 15, 0, 0, -8, D); B(g, 4, 16, 2.5, 0, 1, -12, D);
     B(g, 55, 33, 2.4, 0, 12, -10, M_BLACK());
-    const sc = makeScreen(g, 53, 30, 0, 12 + 16.5, -8.7, ghost);
+    const sc = makeScreen(g, 53, 30, 0, 12 + 16.5, -8.45, ghost);
     B(g, 42, 1.6, 13, 0, 0, 7, mat('#d8dbe0', { r: 0.5 })); B(g, 38, 0.6, 10, 0, 1.6, 7, mat('#3a3d42', { r: 0.6 }));
     RB(g, 6, 3, 10, 1.5, 26, 0, 7, mat('#e8e8e8', { r: 0.4 }));
     g.userData.screen = sc; return g;
@@ -2106,10 +2109,10 @@ const BUILD = {
     return g;
   },
   curtain(c) {
-    const g = new THREE.Group(); B(g, 186, 3, 4, 0, 228, -3, M_METAL());
+    const g = new THREE.Group(); B(g, 186, 3, 4, 0, 228, 1.6, M_METAL());
     const m = mat(c, { map: G3.tex.fabric, r: 0.95, ds: true }); const tw = [];
     for (const s of [-1, 1]) {
-      const pv = pivot(g, s * 92, 0, 0);
+      const pv = pivot(g, s * 92, 0, 4.6); // 窓台が突き抜けないよう手前に
       const geo = geoKey('curt', () => { const gg = new THREE.PlaneGeometry(cm(92), cm(225), 24, 1); const p = gg.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin((p.getX(i) / cm(92)) * Math.PI * 12) * 0.035); gg.computeVertexNormals(); return gg; });
       const me = new THREE.Mesh(geo, m); me.position.set(cm(-s * 46), cm(115), 0); pv.add(me);
       tw.push({ o: pv, p: 'sx', a: 1, b: 0.28 });
@@ -2154,7 +2157,7 @@ const BUILD = {
 function sofaBuild(c, n, W) {
   const g = new THREE.Group(), F = FAB(c), F2 = FAB(darker(c, 0.88)), L = WOOD('#4a3324'); const D = 90, aw = 18;
   for (const x of [-(W / 2 - 8), W / 2 - 8]) for (const z of [-(D / 2 - 8), D / 2 - 8]) CY(g, 2, 9, x, 0, z, L, 8, 1.5);
-  B(g, W, 14, D, 0, 8, 0, F2);
+  B(g, W - 0.8, 13.7, D - 0.8, 0, 8.3, 0, F2); // 肘掛け・背もたれと面が重ならないよう少し内側に
   for (const s of [-1, 1]) RB(g, aw, 54, D, 6, s * (W / 2 - aw / 2), 8, 0, F);
   RB(g, W - 2 * aw + 2, 58, 22, 8, 0, 22, -(D / 2 - 11), F);
   const cw = (W - 2 * aw) / n;
@@ -2213,7 +2216,7 @@ function buildFurn(f, ghost) {
   return g;
 }
 let GHOST_OK = null, GHOST_BAD = null;
-function initGhostMats() { GHOST_OK = new THREE.MeshBasicMaterial({ color: 0x4cd964, transparent: true, opacity: 0.45, depthWrite: false }); GHOST_BAD = new THREE.MeshBasicMaterial({ color: 0xff4d4d, transparent: true, opacity: 0.45, depthWrite: false }); }
+function initGhostMats() { GHOST_OK = new THREE.MeshBasicMaterial({ color: 0x4cd964, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); GHOST_BAD = new THREE.MeshBasicMaterial({ color: 0xff4d4d, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); }
 
 /* =========================================================
    3D：家を組み立てる
@@ -2234,7 +2237,7 @@ function init3D() {
   r.outputEncoding = THREE.sRGBEncoding; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0;
   $('glWrap').appendChild(r.domElement); W3.renderer = r;
   W3.scene = new THREE.Scene();
-  W3.cam = new THREE.PerspectiveCamera(72, 1, 0.05, 400); W3.cam.rotation.order = 'YXZ';
+  W3.cam = new THREE.PerspectiveCamera(72, 1, 0.08, 200); W3.cam.rotation.order = 'YXZ';
   W3.hemi = new THREE.HemisphereLight(0xddeeff, 0x8a7a60, 0.7); W3.scene.add(W3.hemi);
   W3.amb = new THREE.AmbientLight(0xffffff, 0.22); W3.scene.add(W3.amb);
   W3.sun = new THREE.DirectionalLight(0xfff3e0, 0.75); W3.sun.position.set(30, 50, 20); W3.scene.add(W3.sun);
@@ -2286,6 +2289,115 @@ function addRay(m, kind, fi, extra) { m.userData.kind = kind; m.userData.fi = fi
 function meshAt(geo, m, x, y, z) { const me = new THREE.Mesh(geo, m); me.position.set(x, y, z); W3.house.add(me); return me; }
 function boxM(x0, y0, z0, x1, y1, z1, m) { const me = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), m); me.userData.ownGeo = true; me.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); W3.house.add(me); return me; }
 
+/* ---------- ちらつき防止：同じ位置で重なる面の「隠れる側」を切り抜く ---------- */
+const ZF_GAP = 0.0015; // これより近い同じ向きの面は「重なり」とみなす（m）
+function subQuad(a, b) { // [u0,u1,v0,v1] a から b を引く
+  const e = 0.0002;
+  if (b[0] >= a[1] - e || b[1] <= a[0] + e || b[2] >= a[3] - e || b[3] <= a[2] + e) return [a];
+  const out = [];
+  if (b[0] > a[0] + e) out.push([a[0], b[0], a[2], a[3]]);
+  if (b[1] < a[1] - e) out.push([b[1], a[1], a[2], a[3]]);
+  const u0 = Math.max(a[0], b[0]), u1 = Math.min(a[1], b[1]);
+  if (b[2] > a[2] + e) out.push([u0, u1, a[2], b[2]]);
+  if (b[3] < a[3] - e) out.push([u0, u1, b[3], a[3]]);
+  return out;
+}
+/* root内の動かないパーツ同士を処理。moving=開閉などで動くまとまり（その中だけで処理）、occ=床・天井の面 */
+function fixOverlaps(root, moving, occ) {
+  root.updateMatrixWorld(true);
+  const sets = new Map(); let order = 0;
+  const setOf = (k) => { let s = sets.get(k); if (!s) sets.set(k, s = []); return s; };
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry || o.geometry.type !== 'BoxGeometry' || o.userData.zfSkip) return;
+    const ms = Array.isArray(o.material) ? o.material : null;
+    if (!ms && o.material.transparent) return;
+    const el = o.matrixWorld.elements;
+    for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) { const v = Math.abs(el[i]); if (v > 0.001 && Math.abs(v - 1) > 0.001) return; } // 斜めのものは対象外
+    let key = root; for (let p = o; p && p !== root; p = p.parent) if (moving.has(p)) { key = p; break; }
+    const pos = o.geometry.attributes.position, uv = o.geometry.attributes.uv;
+    const rec = { o, faces: [], changed: false };
+    for (let k = 0; k < 6; k++) {
+      const loc = [0, 1, 2, 3].map((i) => new THREE.Vector3().fromBufferAttribute(pos, k * 4 + i));
+      const w = loc.map((v) => v.clone().applyMatrix4(o.matrixWorld));
+      const n = new THREE.Vector3().subVectors(w[2], w[0]).cross(new THREE.Vector3().subVectors(w[1], w[0])).normalize();
+      const ax = Math.abs(n.x) > 0.9 ? 0 : Math.abs(n.y) > 0.9 ? 1 : 2, sg = n.getComponent(ax) > 0 ? 1 : -1, u = (ax + 1) % 3, v = (ax + 2) % 3;
+      const us = w.map((q) => q.getComponent(u)), vs = w.map((q) => q.getComponent(v));
+      const rect = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
+      let pr = o.userData.zp || 0; if (ms && ms[k].userData.zfLow) pr -= 0.5;
+      const f = { rec, k, ax, sg, u, v, off: w[0].getComponent(ax), rect, pr, order: order++, loc, uv: [0, 1, 2, 3].map((i) => [uv.getX(k * 4 + i), uv.getY(k * 4 + i)]), w, parts: [rect] };
+      rec.faces.push(f); setOf(key).push(f);
+    }
+  });
+  const recs = new Set();
+  for (const [key, list] of sets) {
+    const all = key === root && occ ? list.concat(occ) : list;
+    const planes = new Map();
+    for (const f of all) { const k = f.ax * 2 + (f.sg > 0 ? 1 : 0); if (!planes.has(k)) planes.set(k, []); planes.get(k).push(f); }
+    for (const P of planes.values()) {
+      P.sort((a, b) => a.off - b.off);
+      for (let i = 0; i < P.length; i++) {
+        const f = P[i]; if (!f.rec) continue; recs.add(f.rec);
+        const wins = (g) => g !== f && (!f.rec || g.rec !== f.rec) && (g.pr > f.pr || (g.pr === f.pr && g.order > f.order));
+        for (const dir of [-1, 1]) for (let j = i + dir; j >= 0 && j < P.length && Math.abs(P[j].off - f.off) <= ZF_GAP; j += dir) {
+          const g = P[j]; if (!wins(g) || !f.parts.length) continue;
+          const next = []; for (const r of f.parts) next.push(...subQuad(r, g.rect));
+          if (next.length !== 1 || next[0] !== f.parts[0]) f.rec.changed = true;
+          f.parts = next;
+        }
+      }
+    }
+  }
+  for (const rec of recs) if (rec.changed) rebuildBox(rec);
+}
+/* 切り抜いた結果でメッシュの形を作り直す（模様の位置はそのまま） */
+function rebuildBox(rec) {
+  const o = rec.o, P = [], N = [], U = [], I = [], g = new THREE.BufferGeometry(), groups = [];
+  const nm = new THREE.Vector3();
+  for (const f of rec.faces) {
+    const [a, b, c] = f.loc, e1 = b.clone().sub(a), e2 = c.clone().sub(a), start = I.length;
+    nm.copy(e2).cross(e1).normalize();
+    const [wa, wb, wc] = f.w, W1 = wb.clone().sub(wa), W2 = wc.clone().sub(wa);
+    for (const r of f.parts) {
+      const q = new THREE.Vector3(); q.setComponent(f.ax, f.off); q.setComponent(f.u, r[0]); q.setComponent(f.v, r[2]);
+      const q2 = q.clone(); q2.setComponent(f.u, r[1]); q2.setComponent(f.v, r[3]);
+      const st = [q, q2].map((p) => { const d = p.clone().sub(wa); return [d.dot(W1) / W1.lengthSq(), d.dot(W2) / W2.lengthSq()]; });
+      const s0 = Math.min(st[0][0], st[1][0]), s1 = Math.max(st[0][0], st[1][0]), t0 = Math.min(st[0][1], st[1][1]), t1 = Math.max(st[0][1], st[1][1]);
+      const n0 = P.length / 3;
+      for (const [s, t] of [[s0, t0], [s1, t0], [s0, t1], [s1, t1]]) {
+        P.push(a.x + e1.x * s + e2.x * t, a.y + e1.y * s + e2.y * t, a.z + e1.z * s + e2.z * t); N.push(nm.x, nm.y, nm.z);
+        U.push(f.uv[0][0] + (f.uv[1][0] - f.uv[0][0]) * s + (f.uv[2][0] - f.uv[0][0]) * t, f.uv[0][1] + (f.uv[1][1] - f.uv[0][1]) * s + (f.uv[2][1] - f.uv[0][1]) * t);
+      }
+      I.push(n0, n0 + 2, n0 + 1, n0 + 2, n0 + 3, n0 + 1);
+    }
+    if (I.length > start) groups.push([start, I.length - start, f.k]);
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I);
+  if (Array.isArray(o.material)) for (const gr of groups) g.addGroup(gr[0], gr[1], gr[2]);
+  if (o.userData.ownGeo) o.geometry.dispose();
+  o.geometry = g; o.userData.ownGeo = true;
+}
+/* 床や天井の面は「必ず手前」として扱う */
+function quadFace(m) {
+  const p = m.geometry.attributes.position, y = p.getY(0), up = m.geometry.attributes.normal.getY(0) > 0;
+  const x0 = p.getX(0), z0 = p.getZ(0), x1 = p.getX(2), z1 = p.getZ(2);
+  return { ax: 1, sg: up ? 1 : -1, off: y, rect: [Math.min(z0, z1), Math.max(z0, z1), Math.min(x0, x1), Math.max(x0, x1)], pr: 99, order: 0 };
+}
+function fixHouseOverlaps() {
+  const moving = new Set();
+  for (const e of W3.doors.concat(W3.wins)) { for (const t of e.tw) moving.add(t.o); e.g.traverse((o) => { if (o.isMesh) o.userData.zp = 4; }); }
+  const furnG = new Set(W3.furn.map((e) => e.g));
+  const hidden = []; for (const g of furnG) { hidden.push([g, g.parent]); W3.house.remove(g); } // 家具は別で処理
+  fixOverlaps(W3.house, moving, W3.house.children.filter((m) => m.userData.zfQuad).map(quadFace));
+  for (const [g, p] of hidden) p.add(g);
+  W3.house.updateMatrixWorld(true);
+}
+function fixFurnOverlaps(g) {
+  const moving = new Set();
+  for (const t of g.userData.tw || []) moving.add(t.o);
+  if (g.userData.hands) for (const k in g.userData.hands) moving.add(g.userData.hands[k]);
+  if (g.userData.drum) moving.add(g.userData.drum);
+  fixOverlaps(g, moving, null);
+}
 function build3D() {
   disposeHouse();
   W3.house = new THREE.Group(); W3.scene.add(W3.house);
@@ -2309,7 +2421,7 @@ function build3D() {
     W3.colliders.push({ x0: tx - 0.2, x1: tx + 0.2, z0: tz - 0.2, z1: tz + 0.2, y0: -1, y1: 9 });
   }
   for (let fi = 0; fi < plan.floorCount; fi++) buildFloor3D(fi);
-  W3.house.updateMatrixWorld(true);
+  fixHouseOverlaps();
   for (const m of W3.ray) { if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); m.userData.c = m.geometry.boundingSphere.center.clone().applyMatrix4(m.matrixWorld); m.userData.r = m.geometry.boundingSphere.radius * Math.max(m.scale.x, m.scale.y, m.scale.z, 1); }
   for (const l of W3.lights) l.pos = l.e.g.localToWorld(new THREE.Vector3(0, cm(l.data.y), cm(l.data.z || 0)));
   for (const e of W3.furn) if (e.f.t === 'switch') updateSwitchInd(e);
@@ -2322,20 +2434,20 @@ function buildFloor3D(fi) {
     const T = ROOM_TYPES[q.room.type]; const ft = FLOOR_TEX[T.floor] || FLOOR_TEX.wood;
     const ax0 = cm(q.x), az0 = cm(q.y), ax1 = cm(q.x + q.w), az1 = cm(q.y + q.h);
     const th = fi === 0 ? -GL : 25;
-    boxM(ax0, by - cm(th), az0, ax1, by - 0.004, az1, slabSide);
+    boxM(ax0, by - cm(th), az0, ax1, by - 0.004, az1, slabSide).userData.zp = 1;
     const fm = mat(q.room.fc, { map: G3.tex[ft[0]], r: T.floor === 'tile' ? 0.35 : T.floor === 'wood' ? 0.55 : 0.85 });
-    const top = new THREE.Mesh(floorQuad(ax0, az0, ax1, az1, by, ft[1], ft[2]), fm); top.userData.ownGeo = true; W3.house.add(top);
+    const top = new THREE.Mesh(floorQuad(ax0, az0, ax1, az1, by, ft[1], ft[2]), fm); top.userData.ownGeo = true; top.userData.zfQuad = true; W3.house.add(top);
     addRay(top, 'floor', fi);
     W3.floorRects.push({ x0: ax0, z0: az0, x1: ax1, z1: az1, y: by, fi, snd: T.floor || 'wood' });
   }
   // 天井
   const ceilM = mat('#fbfaf7', { r: 0.95 });
-  for (const q of ceilRects(fi)) { const y = cm(base + CEIL_H); const c = new THREE.Mesh(floorQuad(cm(q.x), cm(q.y), cm(q.x + q.w), cm(q.y + q.h), y, 1, 1, true), ceilM); c.userData.ownGeo = true; W3.house.add(c); addRay(c, 'ceil', fi); }
+  for (const q of ceilRects(fi)) { const y = cm(base + CEIL_H); const c = new THREE.Mesh(floorQuad(cm(q.x), cm(q.y), cm(q.x + q.w), cm(q.y + q.h), y, 1, 1, true), ceilM); c.userData.ownGeo = true; c.userData.zfQuad = true; W3.house.add(c); addRay(c, 'ceil', fi); }
   // 屋根（上に部屋がないところ）
   const roofM = mat('#5d6268', { r: 0.8 });
-  for (const q of roofRects(fi)) boxM(cm(q.x) - 0.04, cm(base + FH) - 0.25, cm(q.y) - 0.04, cm(q.x + q.w) + 0.04, cm(base + FH) + 0.08, cm(q.y + q.h) + 0.04, roofM);
+  for (const q of roofRects(fi)) boxM(cm(q.x) - 0.04, cm(base + FH) - 0.25, cm(q.y) - 0.04, cm(q.x + q.w) + 0.04, cm(base + FH) + 0.08, cm(q.y + q.h) + 0.04, roofM).userData.zp = 1;
   // 壁
-  const extM = mat('#e7e1d6', { r: 0.92 }), topM = mat('#d9d4cc', { r: 0.9 }), railM = mat('#f4f4f2', { r: 0.6 }), bbM = mat('#7a5a3e', { r: 0.6 });
+  const extM = mat('#e7e1d6', { r: 0.92 }), topM = mat('#d9d4cc', { r: 0.9, low: true }), railM = mat('#f4f4f2', { r: 0.6 }), bbM = mat('#7a5a3e', { r: 0.6 });
   const { pieces } = computeWalls(fi);
   for (const p of pieces) {
     const t = p.kind === 'rail' ? 8 : WALL_T;
@@ -2345,14 +2457,15 @@ function buildFloor3D(fi) {
     if (p.o === 'h') { sx = cm(p.b - p.a); sz = cm(t); x = cm((p.a + p.b) / 2); z = cm(p.c); mats = [topM, topM, topM, topM, sideB, sideA]; }
     else { sx = cm(t); sz = cm(p.b - p.a); x = cm(p.c); z = cm((p.a + p.b) / 2); mats = [sideB, sideA, topM, topM, topM, topM]; }
     geo = new THREE.BoxGeometry(sx, cm(p.y1 - p.y0), sz);
-    const me = new THREE.Mesh(geo, mats); me.userData.ownGeo = true; me.position.set(x, cm(base + (p.y0 + p.y1) / 2), z); W3.house.add(me);
+    const me = new THREE.Mesh(geo, mats); me.userData.ownGeo = true; me.userData.zp = 2; me.position.set(x, cm(base + (p.y0 + p.y1) / 2), z); W3.house.add(me);
     addRay(me, 'wall', fi, { piece: p });
     W3.colliders.push({ x0: x - sx / 2, x1: x + sx / 2, z0: z - sz / 2, z1: z + sz / 2, y0: cm(base + p.y0), y1: cm(base + p.y1), wall: true });
     if (p.y0 < 1 && p.kind === 'full') for (const [room, sg] of [[p.A, -1], [p.B, 1]]) {
       if (!room || ROOM_TYPES[room.type].wet || isOpenT(room.type)) continue;
       const off = cm(WALL_T / 2 + 0.6) * sg;
-      if (p.o === 'h') boxM(cm(p.a), by, z + off - 0.006, cm(p.b), by + 0.07, z + off + 0.006, bbM);
-      else boxM(x + off - 0.006, by, cm(p.a), x + off + 0.006, by + 0.07, cm(p.b), bbM);
+      const bb = p.o === 'h' ? boxM(cm(p.a), by, z + off - 0.006, cm(p.b), by + 0.07, z + off + 0.006, bbM)
+        : boxM(x + off - 0.006, by, cm(p.a), x + off + 0.006, by + 0.07, cm(p.b), bbM);
+      bb.userData.zp = 3;
     }
   }
   for (const d of F.doors) buildDoor3D(fi, d);
@@ -2409,7 +2522,7 @@ function buildWindow3D(fi, w) {
   B(g, W, 3, 9, 0, y0, 0, fr); B(g, W, 3, 9, 0, y0 + H - 3, 0, fr); B(g, 3, H, 9, -W / 2 + 1.5, y0, 0, fr); B(g, 3, H, 9, W / 2 - 1.5, y0, 0, fr);
   const lw = W / 2 + 2; const mk = (x, z) => { const pv = pivot(g, x, y0 + 3, z); B(pv, lw, 3, 2.5, 0, 0, 0, fr); B(pv, lw, 3, 2.5, 0, H - 9, 0, fr); B(pv, 3, H - 6, 2.5, -lw / 2 + 1.5, 0, 0, fr); B(pv, 3, H - 6, 2.5, lw / 2 - 1.5, 0, 0, fr); B(pv, lw - 5, H - 10, 0.5, 0, 2, 0, M_GLASS()); return pv; };
   mk(-W / 4 + 1, 1.5); const b = mk(W / 4 - 1, -1.5);
-  for (const s of [-1, 1]) { const rm = roomAt(fi, w.o === 'h' ? w.x : w.x + s * 10, w.o === 'h' ? w.y + s * 10 : w.y); if (rm && !ROOM_TYPES[rm.type].outdoor && !ROOM_TYPES[rm.type].wet && y0 > 20) { const zs = w.o === 'h' ? s : -s; B(g, W + 6, 2.2, 9, 0, y0 - 2.2, zs * (WALL_T / 2 + 4), WOOD('#c7a57c')); } }
+  for (const s of [-1, 1]) { const rm = roomAt(fi, w.o === 'h' ? w.x : w.x + s * 10, w.o === 'h' ? w.y + s * 10 : w.y); if (rm && !ROOM_TYPES[rm.type].outdoor && !ROOM_TYPES[rm.type].wet && y0 > 20) { const zs = w.o === 'h' ? s : -s; B(g, W + 6, 2.2, 9, 0, y0 - 2.55, zs * (WALL_T / 2 + 4), WOOD('#c7a57c')); } }
   const e = { kind: 'win', w, fi, g, open: false, walk: w.sill < 30, tw: [{ o: b, p: 'px', a: cm(W / 4 - 1), b: cm(-W / 4 + 3) }] };
   e.col = Object.assign(openingBox(fi, w, w.sill, w.sill + w.h), { win: e }); W3.colliders.push(e.col);
   e.box = openingBox(fi, w, w.sill, w.sill + w.h); e.reach = 2.0;
@@ -2427,7 +2540,7 @@ function buildStairs3D(fi, s) {
     else if (s.dir === 1) { z0 = R.y; z1 = R.y + R.h; x0 = R.x + t0 * R.w; x1 = R.x + t1 * R.w; }
     else { z0 = R.y; z1 = R.y + R.h; x1 = R.x + R.w - t0 * R.w; x0 = R.x + R.w - t1 * R.w; }
     const me = new THREE.Mesh(new THREE.BoxGeometry(cm(x1 - x0), cm((i + 1) * rise), cm(z1 - z0)), ms); me.userData.ownGeo = true;
-    me.position.set(cm((x0 + x1) / 2), cm(base + (i + 1) * rise / 2), cm((z0 + z1) / 2)); W3.house.add(me); addRay(me, 'floor', fi);
+    me.userData.zp = 5; me.position.set(cm((x0 + x1) / 2), cm(base + (i + 1) * rise / 2), cm((z0 + z1) / 2)); W3.house.add(me); addRay(me, 'floor', fi);
   }
   const v = s.dir % 2 === 0, dirv = [[0, -1], [1, 0], [0, 1], [-1, 0]][s.dir];
   const sideOff = v ? [R.x + 3, R.x + R.w - 3] : [R.y + 3, R.y + R.h - 3];
@@ -2450,7 +2563,7 @@ function buildHoleRails(fi, s) {
     const mx = (ax + bx) / 2, my = (ay + by) / 2;
     const inner = roomAt(fi, mx + (k === 'w' ? -8 : k === 'e' ? 8 : 0), my + (k === 'n' ? -8 : k === 's' ? 8 : 0)); if (!inner) continue;
     const t = 4, x0 = Math.min(ax, bx) - t / 2, x1 = Math.max(ax, bx) + t / 2, z0 = Math.min(ay, by) - t / 2, z1 = Math.max(ay, by) + t / 2;
-    boxM(cm(x0), cm(base + RAIL_H - 5), cm(z0), cm(x1), cm(base + RAIL_H), cm(z1), wd);
+    boxM(cm(x0), cm(base + RAIL_H - 5), cm(z0), cm(x1), cm(base + RAIL_H), cm(z1), wd).userData.zp = 2.5;
     const L = Math.max(bx - ax, by - ay), n = Math.max(2, Math.round(L / 12));
     for (let i = 0; i <= n; i++) { const px = ax + (bx - ax) * i / n, py = ay + (by - ay) * i / n; const p = new THREE.Mesh(gBox(2, RAIL_H - 5, 2), m); p.position.set(cm(px), cm(base + (RAIL_H - 5) / 2), cm(py)); W3.house.add(p); }
     W3.colliders.push({ x0: cm(x0), x1: cm(x1), z0: cm(z0), z1: cm(z1), y0: cm(base), y1: cm(base + RAIL_H), wall: true });
@@ -2459,7 +2572,9 @@ function buildHoleRails(fi, s) {
 function addFurn3D(fi, f) {
   const D = FURN[f.t]; if (!D) return null;
   const g = buildFurn(f); const base = fi * FH;
-  g.position.set(cm(f.x), cm(base + f.e), cm(f.y)); W3.house.add(g); g.updateMatrixWorld(true);
+  // ラグ同士が重なる場合は少しずつ浮かせる
+  const lift = f.t === 'rug' ? W3.furn.filter((o) => o.fi === fi && o.f.t === 'rug' && rectsOverlap(furnRect(o.f), furnRect(f), 1)).length % 6 : 0;
+  g.position.set(cm(f.x), cm(base + f.e) + lift * 0.004, cm(f.y)); W3.house.add(g); fixFurnOverlaps(g); g.updateMatrixWorld(true);
   const e = { kind: 'furn', f, fi, g, ud: g.userData, open: false, tw: g.userData.tw || null, st: {} };
   g.traverse((m) => { if (m.isMesh) { m.userData.fe = e; addRay(m, 'furn', fi); if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); m.userData.c = m.geometry.boundingSphere.center.clone().applyMatrix4(m.matrixWorld); m.userData.r = m.geometry.boundingSphere.radius * 1.5; } });
   const R = furnRect(f);
