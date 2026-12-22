@@ -193,8 +193,24 @@ function sanitizePlan(p) {
       if (typeof f.sw === 'string') n.sw = f.sw;
       O.furn.push(n);
     });
+    fixCornerItems(O);
   }
   return out;
+}
+
+/* 角の壁に食い込んでいる絵画・時計を、壁に沿ってずらす */
+function fixCornerItems(F) {
+  for (const f of F.furn) {
+    if (f.t !== 'painting' && f.t !== 'clock') continue;
+    const room = [...F.rooms].reverse().find((r) => f.x > r.x && f.x < r.x + r.w && f.y > r.y && f.y < r.y + r.h); if (!room) continue;
+    const horiz = f.r % 2 === 0, inw = f.r < 2 ? 1 : -1;
+    const wallC = (horiz ? f.y : f.x) - inw * (WALL_T / 2 + FURN[f.t].d / 2 + 0.5);
+    const edge = horiz ? (inw > 0 ? room.y : room.y + room.h) : (inw > 0 ? room.x : room.x + room.w);
+    if (Math.abs(wallC - edge) > 2) continue; // 部屋の壁に付いていないものは触らない
+    const a = horiz ? room.x : room.y, len = horiz ? room.w : room.h, m = WALL_T / 2 + FURN[f.t].w / 2 + 1;
+    if (len < m * 2) continue;
+    if (horiz) f.x = clamp(f.x, a + m, a + len - m); else f.y = clamp(f.y, a + m, a + len - m);
+  }
 }
 
 /* ---------- 保存（localStorage） ---------- */
@@ -431,6 +447,15 @@ function wallKind(A, B) {
   }
   return isOpenT(ta || tb) ? 'rail' : 'full';
 }
+/* 窓の幅いっぱいに普通の壁があるか（手すりや壁のない場所はfalse） */
+function winOnWall(fi, w) {
+  return [-w.w / 2 + 2, 0, w.w / 2 - 2].every((d) => {
+    const al = lineAlong(w) + d, c = lineCoord(w);
+    const A = w.o === 'h' ? roomAt(fi, al, c - 1) : roomAt(fi, c - 1, al);
+    const B = w.o === 'h' ? roomAt(fi, al, c + 1) : roomAt(fi, c + 1, al);
+    return wallKind(A, B) === 'full';
+  });
+}
 function lineCoord(it) { return it.o === 'h' ? it.y : it.x; }
 function lineAlong(it) { return it.o === 'h' ? it.x : it.y; }
 
@@ -458,7 +483,7 @@ function computeWalls(fi) {
     for (const s of segs) { if (s.kind === 'none') { ln = null; continue; } if (ln && Math.abs(ln.b - s.a) < 0.6) ln.b = s.b; else { ln = { o: g.o, c: g.c, a: s.a, b: s.b }; lines.push(ln); } }
     const ops = [];
     for (const d of F.doors) if (d.o === g.o && Math.abs(lineCoord(d) - g.c) < 1) { const p = lineAlong(d); ops.push({ a: p - d.w / 2, b: p + d.w / 2, y0: 0, y1: d.k === 'open' ? 9999 : DOOR_H + (d.k === 'glass' ? 10 : 0), door: d }); }
-    for (const w of F.windows) if (w.o === g.o && Math.abs(lineCoord(w) - g.c) < 1) { const p = lineAlong(w); ops.push({ a: p - w.w / 2, b: p + w.w / 2, y0: w.sill, y1: w.sill + w.h, win: w }); }
+    for (const w of F.windows) if (w.o === g.o && Math.abs(lineCoord(w) - g.c) < 1 && winOnWall(fi, w)) { const p = lineAlong(w); ops.push({ a: p - w.w / 2, b: p + w.w / 2, y0: w.sill, y1: w.sill + w.h, win: w }); }
     for (const s of segs) {
       if (s.kind === 'none') continue;
       const H = s.kind === 'rail' ? RAIL_H : FH;
@@ -589,7 +614,7 @@ function furnFits(fi, room, f, opt) {
   if (D.p === 'ceil' || D.p === 'wall') return true;
   const F = plan.floors[fi];
   if (!D.rug) {
-    for (const o of F.furn) { const OD = FURN[o.t]; if (o.id === f.id || OD.rug || OD.p !== 'floor' && OD.p !== 'surface') continue; if (OD.p === 'surface' && o.e > 0) continue; if (rectsOverlap(R, furnRect(o), 1)) return false; }
+    for (const o of F.furn) { const OD = FURN[o.t]; if (o.id === f.id || OD.rug || OD.p !== 'floor' && OD.p !== 'surface') continue; if (OD.p === 'surface' && o.e > 0) continue; if (rectsOverlap(R, furnRect(o), -1)) return false; } // 1cm以上すき間をあける
     if (!opt.ignoreDoors) for (const z of doorZones(fi, room)) if (rectsOverlap(R, z, 1)) return false;
   }
   for (const s of F.stairs) if (rectsOverlap(R, stairRect(s), 1)) return false;
@@ -1076,7 +1101,7 @@ function doMove(A, wx, wy) {
     const R0 = stairRect(A.orig); const sn = Math.min(SET.snap, 45.5);
     o.x = snapV(R0.x + dx, sn) + R0.w / 2; o.y = snapV(R0.y + dy, sn) + R0.h / 2;
   } else if (A.kind === 'door' || A.kind === 'win') {
-    const nl = nearestLine(ED.fi, wx, wy, 60 / ED.view.s + 20); if (nl) placeOnLine(o, nl);
+    const nl = nearestLine(ED.fi, wx, wy, 60 / ED.view.s + 20); if (nl) { const prev = { o: o.o, x: o.x, y: o.y }; placeOnLine(o, nl); if (A.kind === 'win' && !winOnWall(ED.fi, o)) Object.assign(o, prev); }
   } else if (A.kind === 'furn') {
     const D = FURN[o.t];
     if (D.p === 'wall') { const nl = nearestLine(ED.fi, wx, wy, 70 / ED.view.s + 30); if (nl) { const p = wallItemPos(nl.line.o, nl.line.c, snapV(nl.along, 5), nl.side, o.t); o.x = p.x; o.y = p.y; o.r = p.r; } }
@@ -1121,6 +1146,7 @@ function doTap(wx, wy) {
     const it = previewOpening(wx, wy);
     if (!it) { toast('壁（部屋のふち）の近くをタップしてね'); se('error'); return; }
     if (openingConflict(it)) { toast('ほかのドアや窓と重なっているよ'); se('error'); return; }
+    if (tool === 'window' && !winOnWall(ED.fi, it)) { toast('手すりの場所には窓を付けられないよ'); se('error'); return; }
     (tool === 'door' ? F.doors : F.windows).push(it); ED.sel = { kind: tool === 'door' ? 'door' : 'win', id: it.id };
     se('place'); commit(); renderProps(); return;
   }
@@ -1666,11 +1692,17 @@ function centerCands(a, rot) {
 }
 function local2w(f, lx, lz) { const t = f.r * Math.PI / 2, c = Math.cos(t), s = Math.sin(t); return { x: f.x + lx * c + lz * s, y: f.y - lx * s + lz * c }; }
 function insideInner(fi, room, f) { const R = furnRect(f); return R.x >= room.x + WALL_T / 2 - 0.5 && R.y >= room.y + WALL_T / 2 - 0.5 && R.x + R.w <= room.x + room.w - WALL_T / 2 + 0.5 && R.y + R.h <= room.y + room.h - WALL_T / 2 + 0.5 && !doorZones(fi, room).some((z) => rectsOverlap(R, z, 1)); }
-function pushIf(fi, room, f) { if (insideInner(fi, room, f)) { plan.floors[fi].furn.push(f); return f; } return null; }
+/* イスや座布団を置く。under（机など）の下にもぐるのはOK、ほかの家具とは重ねない */
+function pushIf(fi, room, f, under) {
+  if (!insideInner(fi, room, f)) return null;
+  const R = furnRect(f);
+  if (plan.floors[fi].furn.some((o) => o !== under && FURN[o.t].p === 'floor' && !FURN[o.t].rug && rectsOverlap(R, furnRect(o), 0.01))) return null;
+  plan.floors[fi].furn.push(f); return f;
+}
 function diningSet(fi, r, A) {
   const rot = A.w >= A.h ? 0 : 1; const t = tryPlace(fi, r, 'dtable', centerCands(A, rot)); if (!t) return;
   const sp = [[-35, -60, 0], [35, -60, 0], [-35, 60, 2], [35, 60, 2]];
-  for (const [lx, lz, rr] of sp) { const p = local2w(t, lx, lz); pushIf(fi, r, mkFurn('dchair', Math.round(p.x), Math.round(p.y), (rr + t.r) % 4, { c: t.c })); }
+  for (const [lx, lz, rr] of sp) { const p = local2w(t, lx, lz); pushIf(fi, r, mkFurn('dchair', Math.round(p.x), Math.round(p.y), (rr + t.r) % 4, { c: t.c }), t); }
   const pd = mkFurn('pendant', t.x, t.y, 0); plan.floors[fi].furn.push(pd);
 }
 function livingSet(fi, r, L) {
@@ -1692,7 +1724,7 @@ function livingSet(fi, r, L) {
 }
 function deskSet(fi, r) {
   const d = tryPlace(fi, r, 'desk', wallCands(r, 'desk', 'any', 'corner')); if (!d) return;
-  const c = local2w(d, 0, 50); pushIf(fi, r, mkFurn('ochair', Math.round(c.x), Math.round(c.y), (d.r + 2) % 4));
+  const c = local2w(d, 0, 50); pushIf(fi, r, mkFurn('ochair', Math.round(c.x), Math.round(c.y), (d.r + 2) % 4), d);
   const pc = local2w(d, -10, -10); plan.floors[fi].furn.push(mkFurn('pc', Math.round(pc.x), Math.round(pc.y), d.r, { e: FURN.desk.h }));
   const lp = local2w(d, 45, -12); plan.floors[fi].furn.push(mkFurn('desklamp', Math.round(lp.x), Math.round(lp.y), d.r, { e: FURN.desk.h }));
 }
@@ -1736,7 +1768,7 @@ function furnish(fi, r, o) {
     case 'kitchen': if (!P('kitchen', 'any', 'corner')) { P('fridge', 'any', 'corner'); } else P('fridge', 'any', 'corner'); P('stool', 'any', 'corner'); break;
     case 'japanese': {
       const kt = chance(0.5) ? 'kotatsu' : 'zataku'; const tb = tryPlace(fi, r, kt, centerCands(r, r.w >= r.h ? 0 : 1));
-      if (tb) { const D = FURN[kt]; [[0, -(D.d / 2 + 30), 0], [0, D.d / 2 + 30, 2], [-(D.w / 2 + 30), 0, 1], [D.w / 2 + 30, 0, 3]].forEach(([lx, lz, rr]) => { const p = local2w(tb, lx, lz); pushIf(fi, r, mkFurn('zabuton', Math.round(p.x), Math.round(p.y), (rr + tb.r) % 4)); }); }
+      if (tb) { const D = FURN[kt]; [[0, -(D.d / 2 + 31), 0], [0, D.d / 2 + 31, 2], [-(D.w / 2 + 31), 0, 1], [D.w / 2 + 31, 0, 3]].forEach(([lx, lz, rr]) => { const p = local2w(tb, lx, lz); pushIf(fi, r, mkFurn('zabuton', Math.round(p.x), Math.round(p.y), (rr + tb.r) % 4), tb); }); }
       if (chance(0.5)) P('butsudan', 'any', 'corner'); else P('chest', 'any', 'corner');
       if (chance(0.5)) placeWallItem(fi, r, 'painting'); break;
     }
@@ -1864,6 +1896,16 @@ function gRBox(w, h, d, r) {
     const dep = Math.max(0.001, cm(d) - 2 * cm(r));
     const g = new THREE.ExtrudeGeometry(s, { depth: dep, bevelEnabled: true, bevelThickness: cm(r), bevelSize: cm(r), bevelSegments: 3, curveSegments: 4 });
     g.translate(0, 0, -dep / 2); g.computeVertexNormals(); return g;
+  });
+}
+/* 浴槽の壁：角丸の四角から内側をくり抜いた筒（底面がy=0） */
+function gTubWall(w, h, d, t, r) {
+  return geoKey(`tub${w}|${h}|${d}|${t}|${r}`, () => {
+    const W = cm(w) / 2, D = cm(d) / 2, R = cm(r), iw = W - cm(t), id = D - cm(t), s = new THREE.Shape();
+    s.moveTo(-W + R, -D); s.lineTo(W - R, -D); s.quadraticCurveTo(W, -D, W, -D + R); s.lineTo(W, D - R); s.quadraticCurveTo(W, D, W - R, D); s.lineTo(-W + R, D); s.quadraticCurveTo(-W, D, -W, D - R); s.lineTo(-W, -D + R); s.quadraticCurveTo(-W, -D, -W + R, -D);
+    const hole = new THREE.Path(); hole.moveTo(-iw, -id); hole.lineTo(-iw, id); hole.lineTo(iw, id); hole.lineTo(iw, -id); hole.lineTo(-iw, -id); s.holes.push(hole);
+    const g = new THREE.ExtrudeGeometry(s, { depth: cm(h), bevelEnabled: false, curveSegments: 4 });
+    g.rotateX(-Math.PI / 2); return g;
   });
 }
 function addM(g, geo, m, x, y, z) { const me = new THREE.Mesh(geo, m); me.position.set(cm(x), cm(y), cm(z)); g.add(me); return me; }
@@ -2031,13 +2073,13 @@ const BUILD = {
   },
   bathtub(c) {
     const g = new THREE.Group(), P = mat(c, { r: 0.2 });
-    RB(g, 160, 50, 80, 3, 0, 0, 0, P);
-    B(g, 160, 8, 8, 0, 50, -36, P); B(g, 160, 8, 8, 0, 50, 36, P); B(g, 8, 8, 64, -76, 50, 0, P); B(g, 8, 8, 64, 76, 50, 0, P);
-    B(g, 144, 1, 64, 0, 50.5, 0, mat(darker(c, 0.92), { r: 0.25 }));
-    const water = B(g, 144, 1, 64, 0, 0, 0, mat('#78c3ea', { op: 0.6, r: 0.05 })); water.position.y = cm(18);
+    addM(g, gTubWall(160, 58, 80, 8, 3), P, 0, 0, 0); // 外側の壁（中は空洞）
+    B(g, 144, 13, 64, 0, 0, 0, mat(darker(c, 0.92), { r: 0.25 })); // 底
+    // お湯は空の時は底の中に隠しておく
+    const water = B(g, 143.6, 1, 63.6, 0, 0, 0, mat('#78c3ea', { op: 0.6, r: 0.05 })); water.position.y = cm(9);
     CY(g, 1.8, 14, 70, 58, -38, M_CHROME(), 10); B(g, 3, 3, 12, 70, 70, -33, M_CHROME());
     B(g, 22, 10, 12, -55, 58, -36, mat('#f7d86a', { r: 0.5 }));
-    g.userData.tw = [{ o: water, p: 'py', a: cm(18), b: cm(49) }];
+    g.userData.tw = [{ o: water, p: 'py', a: cm(9), b: cm(48) }];
     return g;
   },
   bed_s(c) { return bedBuild(c, 100); },
@@ -2469,7 +2511,7 @@ function buildFloor3D(fi) {
     }
   }
   for (const d of F.doors) buildDoor3D(fi, d);
-  for (const w of F.windows) buildWindow3D(fi, w);
+  for (const w of F.windows) if (winOnWall(fi, w)) buildWindow3D(fi, w);
   for (const s of F.stairs) if (fi + 1 < plan.floorCount) buildStairs3D(fi, s);
   if (fi > 0) for (const s of plan.floors[fi - 1].stairs) buildHoleRails(fi, s);
   for (const f of F.furn) addFurn3D(fi, f);
@@ -2764,7 +2806,7 @@ function castCenter(far) { _ray.setFromCamera(_v0, W3.cam); _ray.far = far || 6;
 function rectHits(fi, R, selfE) {
   const pcs = W3.pieces[fi] || [];
   for (const p of pcs) { if (p.y0 > 1) continue; const q = p.o === 'h' ? { x: p.a, y: p.c - WALL_T / 2, w: p.b - p.a, h: WALL_T } : { x: p.c - WALL_T / 2, y: p.a, w: WALL_T, h: p.b - p.a }; if (rectsOverlap(R, q, 1)) return true; }
-  for (const e of W3.furn) { if (e === selfE || e.fi !== fi) continue; const D = FURN[e.f.t]; if (D.rug || D.p === 'ceil' || D.p === 'wall' || (D.p === 'surface' && e.f.e > 0)) continue; if (rectsOverlap(R, furnRect(e.f), 2)) return true; }
+  for (const e of W3.furn) { if (e === selfE || e.fi !== fi) continue; const D = FURN[e.f.t]; if (D.rug || D.p === 'ceil' || D.p === 'wall' || (D.p === 'surface' && e.f.e > 0)) continue; if (rectsOverlap(R, furnRect(e.f), 0.01)) return true; }
   for (const s of W3.stairs) if (s.fi === fi && rectsOverlap(R, stairRect(s.st), 1)) return true;
   return false;
 }
