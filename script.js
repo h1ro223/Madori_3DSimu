@@ -175,6 +175,9 @@ function sanitizePlan(p) {
       if (!r || !ROOM_TYPES[r.type] || ![r.x, r.y, r.w, r.h].every(isNum) || r.w < 10 || r.h < 10) return;
       const R = mkRoom(r.type, r.x, r.y, r.w, r.h, typeof r.name === 'string' ? r.name.slice(0, 20) : '');
       R.id = typeof r.id === 'string' ? r.id : R.id;
+      if (Array.isArray(r.pts) && r.pts.length >= 6 && r.pts.length <= 60 && r.pts.every((q) => Array.isArray(q) && isNum(q[0]) && isNum(q[1]))) { // 形を変えた部屋（壊れていたら四角に戻す）
+        const P = cleanPts(r.pts.map((q) => [R.x + q[0], R.y + q[1]])); if (shapeOk(P)) setShape(R, gridOutline(ptsGrid(P)));
+      }
       if (/^#[0-9a-f]{6}$/i.test(r.fc)) R.fc = r.fc; if (/^#[0-9a-f]{6}$/i.test(r.wc)) R.wc = r.wc;
       O.rooms.push(R);
     });
@@ -208,14 +211,13 @@ function sanitizePlan(p) {
 function fixCornerItems(F) {
   for (const f of F.furn) {
     if (f.t !== 'painting' && f.t !== 'clock') continue;
-    const room = [...F.rooms].reverse().find((r) => f.x > r.x && f.x < r.x + r.w && f.y > r.y && f.y < r.y + r.h); if (!room) continue;
+    const room = [...F.rooms].reverse().find((r) => inRoom(r, f.x, f.y)); if (!room) continue;
     const horiz = f.r % 2 === 0, inw = f.r < 2 ? 1 : -1;
     const wallC = (horiz ? f.y : f.x) - inw * (WALL_T / 2 + FURN[f.t].d / 2 + 0.5);
-    const edge = horiz ? (inw > 0 ? room.y : room.y + room.h) : (inw > 0 ? room.x : room.x + room.w);
-    if (Math.abs(wallC - edge) > 2) continue; // 部屋の壁に付いていないものは触らない
-    const a = horiz ? room.x : room.y, len = horiz ? room.w : room.h, m = WALL_T / 2 + FURN[f.t].w / 2 + 1;
-    if (len < m * 2) continue;
-    if (horiz) f.x = clamp(f.x, a + m, a + len - m); else f.y = clamp(f.y, a + m, a + len - m);
+    const al = horiz ? f.x : f.y, e = roomEdges(room).find((q) => q.o === (horiz ? 'h' : 'v') && q.inw === inw && Math.abs(q.c - wallC) <= 2 && al >= q.a && al <= q.b);
+    if (!e) continue; // 部屋の壁に付いていないものは触らない
+    const m = WALL_T / 2 + FURN[f.t].w / 2 + 1; if (e.b - e.a < m * 2) continue;
+    if (horiz) f.x = clamp(f.x, e.a + m, e.b - m); else f.y = clamp(f.y, e.a + m, e.b - m);
   }
 }
 
@@ -426,6 +428,117 @@ function subtractRect(a, b) {
 }
 function subtractAll(rects, holes) { let cur = rects; for (const h of holes) { const n = []; for (const r of cur) n.push(...subtractRect(r, h)); cur = n; } return cur; }
 
+/* ---------- 部屋の形（直角だけの多角形） ----------
+   ふつうの四角い部屋は x,y,w,h だけ。形を変えた部屋は、外枠の左上からの相対座標を
+   時計回りに並べた pts を持つ（x,y,w,h は外枠になる） */
+const MIN_ROOM = 45, MIN_STEP = 10; // 部屋の最小の幅・段差の最小
+const _shapeCache = new WeakMap();
+const r1 = (v) => Math.round(v * 10) / 10;
+function roomPts(r) { return r.pts ? r.pts.map(([x, y]) => [r.x + x, r.y + y]) : [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]]; }
+/* 重なった点・まっすぐな途中の点を取り除く */
+function cleanPts(P) {
+  let p = P.map(([x, y]) => [r1(x), r1(y)]), again = true;
+  while (again && p.length > 3) {
+    again = false;
+    for (let i = 0; i < p.length; i++) {
+      const a = p[(i + p.length - 1) % p.length], b = p[i], c = p[(i + 1) % p.length];
+      if ((a[0] === b[0] && a[1] === b[1]) || (a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) { p.splice(i, 1); again = true; break; }
+    }
+  }
+  return p;
+}
+function inPts(p, x, y) {
+  let c = false;
+  for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if (a[0] === b[0] && (y >= a[1]) !== (y >= b[1]) && x < a[0]) c = !c; }
+  return c;
+}
+/* 点の座標で格子に分けて、内側のマスを調べる */
+function ptsGrid(p, extra) {
+  const uq = (k) => [...new Set(p.map((q) => q[k]).concat(extra ? (k ? [extra.y, extra.y + extra.h] : [extra.x, extra.x + extra.w]).map(r1) : []))].sort((a, b) => a - b);
+  const xs = uq(0), ys = uq(1), cell = [];
+  for (let j = 0; j < ys.length - 1; j++) { cell.push([]); for (let i = 0; i < xs.length - 1; i++) cell[j].push(inPts(p, (xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2)); }
+  return { xs, ys, cell };
+}
+/* 内側のマスの外周を時計回りにたどる。ひと続きで穴のない形だけ返す（それ以外はnull） */
+function gridOutline({ xs, ys, cell }) {
+  const at = (i, j) => !!(cell[j] && cell[j][i]), next = new Map(); let n = 0, dup = false;
+  const edge = (a, b, c, d) => { const k = a + ',' + b; if (next.has(k)) dup = true; next.set(k, [c, d]); n++; };
+  for (let j = 0; j < ys.length - 1; j++) for (let i = 0; i < xs.length - 1; i++) {
+    if (!at(i, j)) continue;
+    if (!at(i, j - 1)) edge(i, j, i + 1, j);
+    if (!at(i + 1, j)) edge(i + 1, j, i + 1, j + 1);
+    if (!at(i, j + 1)) edge(i + 1, j + 1, i, j + 1);
+    if (!at(i - 1, j)) edge(i, j + 1, i, j);
+  }
+  if (!n || dup) return null;
+  const k0 = next.keys().next().value, out = []; let cur = k0.split(',').map(Number);
+  do { out.push([xs[cur[0]], ys[cur[1]]]); cur = next.get(cur.join(',')); } while (cur && cur.join(',') !== k0 && out.length <= n);
+  return out.length === n ? cleanPts(out) : null;
+}
+/* 部屋の形として使えるか（自分と交わらない・細すぎない） */
+function shapeOk(p) {
+  if (!p || p.length < 4 || p.length > 60 || p.length % 2) return false;
+  for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; if ((a[0] === b[0]) === (a[1] === b[1]) || Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) < MIN_STEP - 0.01) return false; }
+  const o = gridOutline(ptsGrid(p)); if (!o || o.length !== p.length) return false;
+  const E = ptsEdges(p);
+  for (const e of E) for (const f of E) {
+    if (e === f || e.o !== f.o || e.inw === f.inw) continue;
+    const a = Math.max(e.a, f.a), b = Math.min(e.b, f.b), gap = (f.c - e.c) * e.inw; if (b - a < 0.5) continue;
+    const m = (a + b) / 2, c = (e.c + f.c) / 2, inside = e.o === 'h' ? inPts(p, m, c) : inPts(p, c, m);
+    if (gap > 0 && gap < MIN_ROOM - 0.01 && inside) return false;
+    if (gap < 0 && gap > -20 && !inside) return false; // 外側のすき間が細すぎる
+  }
+  return true;
+}
+/* 形に四角を足す（add=true）・くり抜く（false） */
+function polyRect(p, R, add) {
+  const G = ptsGrid(p, R);
+  for (let j = 0; j < G.ys.length - 1; j++) for (let i = 0; i < G.xs.length - 1; i++) { const x = (G.xs[i] + G.xs[i + 1]) / 2, y = (G.ys[j] + G.ys[j + 1]) / 2; if (x > R.x && x < R.x + R.w && y > R.y && y < R.y + R.h) G.cell[j][i] = add; }
+  const o = gridOutline(G); return shapeOk(o) ? o : null;
+}
+/* 形を部屋にセットする（四角に戻ったら pts は消す） */
+function setShape(r, P) {
+  const p = cleanPts(P), xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+  r.x = Math.min(...xs); r.y = Math.min(...ys); r.w = r1(Math.max(...xs) - r.x); r.h = r1(Math.max(...ys) - r.y);
+  if (p.length === 4) delete r.pts; else r.pts = p.map(([x, y]) => [r1(x - r.x), r1(y - r.y)]);
+}
+/* 形の情報（重ならない四角に分けたもの・一番広い四角・面積）。計算は形が変わった時だけ */
+function shapeInfo(r) {
+  let S = _shapeCache.get(r.pts); if (S) return S;
+  const { xs, ys, cell } = ptsGrid(r.pts), rects = [], open = new Map(); let area = 0, main = null, best = -1;
+  for (let j = 0; j < ys.length - 1; j++) {
+    const row = new Map();
+    for (let i = 0; i < xs.length - 1; i++) {
+      if (!cell[j][i]) continue; let k = i; while (k + 1 < xs.length - 1 && cell[j][k + 1]) k++;
+      const key = i + '-' + k, h = ys[j + 1] - ys[j], prev = open.get(key);
+      if (prev) { prev.h += h; row.set(key, prev); } else { const q = { x: xs[i], y: ys[j], w: xs[k + 1] - xs[i], h }; rects.push(q); row.set(key, q); }
+      area += (xs[k + 1] - xs[i]) * h; i = k;
+    }
+    open.clear(); row.forEach((v, k) => open.set(k, v));
+  }
+  for (let j0 = 0; j0 < ys.length - 1; j0++) for (let i0 = 0; i0 < xs.length - 1; i0++) {
+    let lim = xs.length - 1;
+    for (let j = j0; j < ys.length - 1; j++) {
+      let i = i0; while (i < lim && cell[j][i]) i++; lim = i; if (lim <= i0) break;
+      const w = xs[lim] - xs[i0], h = ys[j + 1] - ys[j0]; if (w * h > best) { best = w * h; main = { x: xs[i0], y: ys[j0], w, h }; }
+    }
+  }
+  S = { rects, main, area }; _shapeCache.set(r.pts, S); return S;
+}
+const roomRects = (r) => (r.pts ? shapeInfo(r).rects.map((q) => ({ x: r.x + q.x, y: r.y + q.y, w: q.w, h: q.h })) : [rectOf(r)]);
+const roomArea = (r) => (r.pts ? shapeInfo(r).area : r.w * r.h);
+/* 部屋の中で一番広い四角（名前の表示や、3Dで立つ位置に使う） */
+function roomMain(r) { if (!r.pts) return rectOf(r); const m = shapeInfo(r).main; return { x: r.x + m.x, y: r.y + m.y, w: m.w, h: m.h }; }
+function inRoom(r, x, y) { return x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h && (!r.pts || inPts(r.pts, x - r.x, y - r.y)); }
+/* 四角Rが、壁の内側にすっぽり入っているか */
+function rectInRoom(r, R, m) {
+  const q = { x: R.x - m, y: R.y - m, w: R.w + m * 2, h: R.h + m * 2 };
+  if (q.x < r.x || q.y < r.y || q.x + q.w > r.x + r.w || q.y + q.h > r.y + r.h) return false;
+  if (!r.pts) return true;
+  let a = 0; for (const s of roomRects(r)) a += Math.max(0, Math.min(q.x + q.w, s.x + s.w) - Math.max(q.x, s.x)) * Math.max(0, Math.min(q.y + q.h, s.y + s.h) - Math.max(q.y, s.y));
+  return a >= q.w * q.h - 0.5;
+}
+
 /* 階段：dir=上る方向 0北 1東 2南 3西 */
 function stairRect(s) { const v = s.dir % 2 === 0; const w = v ? s.w : s.l, h = v ? s.l : s.w; return { x: s.x - w / 2, y: s.y - h / 2, w, h }; }
 function stairT(s, px, py) {
@@ -436,7 +549,7 @@ function stairT(s, px, py) {
 
 function roomAt(fi, x, y, pred) {
   const R = plan.floors[fi].rooms;
-  for (let i = R.length - 1; i >= 0; i--) { const r = R[i]; if (x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h && (!pred || pred(r))) return r; }
+  for (let i = R.length - 1; i >= 0; i--) { const r = R[i]; if (inRoom(r, x, y) && (!pred || pred(r))) return r; }
   return null;
 }
 function wallKind(A, B) {
@@ -462,6 +575,11 @@ function winOnWall(fi, w) {
     return wallKind(A, B) === 'full';
   });
 }
+/* ドアの場所に壁の線があるか（部屋の形を変えて壁がなくなった場所はfalse） */
+function doorOnWall(fi, d) {
+  const al = lineAlong(d), c = lineCoord(d);
+  return (d.o === 'h' ? wallKind(roomAt(fi, al, c - 1), roomAt(fi, al, c + 1)) : wallKind(roomAt(fi, c - 1, al), roomAt(fi, c + 1, al))) !== 'none';
+}
 function lineCoord(it) { return it.o === 'h' ? it.y : it.x; }
 function lineAlong(it) { return it.o === 'h' ? it.x : it.y; }
 
@@ -470,7 +588,7 @@ function computeWalls(fi) {
   const F = plan.floors[fi];
   const groups = new Map();
   const add = (o, c, a, b) => { c = Math.round(c * 2) / 2; const k = o + c; let g = groups.get(k); if (!g) { g = { o, c, iv: [] }; groups.set(k, g); } g.iv.push([Math.min(a, b), Math.max(a, b)]); };
-  for (const r of F.rooms) { add('h', r.y, r.x, r.x + r.w); add('h', r.y + r.h, r.x, r.x + r.w); add('v', r.x, r.y, r.y + r.h); add('v', r.x + r.w, r.y, r.y + r.h); }
+  for (const r of F.rooms) for (const e of roomEdges(r)) add(e.o, e.c, e.a, e.b);
   const pieces = [], lines = [];
   for (const g of groups.values()) {
     const pts = [...new Set(g.iv.flat().map((v) => Math.round(v * 2) / 2))].sort((p, q) => p - q);
@@ -526,31 +644,40 @@ function nearestLine(fi, x, y, maxD) {
 function floorRects(fi) {
   const F = plan.floors[fi]; const holes = fi > 0 ? plan.floors[fi - 1].stairs.map(stairRect) : [];
   const out = [];
-  for (const r of F.rooms) { if (ROOM_TYPES[r.type].noFloor) continue; subtractAll([rectOf(r)], holes).forEach((q) => out.push(Object.assign(q, { room: r }))); }
+  for (const r of F.rooms) { if (ROOM_TYPES[r.type].noFloor) continue; subtractAll(roomRects(r), holes).forEach((q) => out.push(Object.assign(q, { room: r }))); }
   return out;
 }
 function ceilRects(fi) {
   const F = plan.floors[fi]; const up = fi + 1 < plan.floorCount ? plan.floors[fi + 1] : null;
-  const holes = F.stairs.map(stairRect).concat(up ? up.rooms.filter((r) => r.type === 'void').map(rectOf) : []);
+  const holes = F.stairs.map(stairRect).concat(up ? up.rooms.filter((r) => r.type === 'void').flatMap(roomRects) : []);
   const out = [];
-  for (const r of F.rooms) { if (ROOM_TYPES[r.type].outdoor) continue; subtractAll([rectOf(r)], holes).forEach((q) => out.push(Object.assign(q, { room: r }))); }
+  for (const r of F.rooms) { if (ROOM_TYPES[r.type].outdoor) continue; subtractAll(roomRects(r), holes).forEach((q) => out.push(Object.assign(q, { room: r }))); }
   return out;
 }
 function roofRects(fi) {
-  const F = plan.floors[fi]; const up = fi + 1 < plan.floorCount ? plan.floors[fi + 1].rooms.map(rectOf) : [];
+  const F = plan.floors[fi]; const up = fi + 1 < plan.floorCount ? plan.floors[fi + 1].rooms.flatMap(roomRects) : [];
   const out = [];
-  for (const r of F.rooms) { if (ROOM_TYPES[r.type].outdoor) continue; subtractAll([rectOf(r)], up).forEach((q) => out.push(q)); }
+  for (const r of F.rooms) { if (ROOM_TYPES[r.type].outdoor) continue; subtractAll(roomRects(r), up).forEach((q) => out.push(q)); }
   return out;
 }
 
-/* 部屋の4辺（inward=部屋の内側の向き） */
+/* 部屋の辺（inward=部屋の内側の向き） */
 function roomEdges(r) {
+  if (r.pts) return ptsEdges(roomPts(r));
   return [
     { o: 'h', c: r.y, a: r.x, b: r.x + r.w, inw: 1, s: 'n' },
     { o: 'h', c: r.y + r.h, a: r.x, b: r.x + r.w, inw: -1, s: 's' },
     { o: 'v', c: r.x, a: r.y, b: r.y + r.h, inw: 1, s: 'w' },
     { o: 'v', c: r.x + r.w, a: r.y, b: r.y + r.h, inw: -1, s: 'e' },
   ];
+}
+/* 時計回りの点の並びから辺を作る（i=何番目の辺か） */
+function ptsEdges(p) {
+  return p.map((a, i) => {
+    const b = p[(i + 1) % p.length];
+    if (a[1] === b[1]) { const inw = b[0] > a[0] ? 1 : -1; return { o: 'h', c: a[1], a: Math.min(a[0], b[0]), b: Math.max(a[0], b[0]), inw, s: inw > 0 ? 'n' : 's', i }; }
+    const inw = b[1] > a[1] ? -1 : 1; return { o: 'v', c: a[0], a: Math.min(a[1], b[1]), b: Math.max(a[1], b[1]), inw, s: inw > 0 ? 'w' : 'e', i };
+  });
 }
 function doorEdge(d, r) { const along = lineAlong(d); return roomEdges(r).find((e) => e.o === d.o && Math.abs(e.c - lineCoord(d)) < 1 && along > e.a && along < e.b) || null; }
 const rotFacing = (o, inw) => (o === 'h' ? (inw > 0 ? 0 : 2) : (inw > 0 ? 1 : 3));
@@ -564,8 +691,9 @@ function awayFromCorner(fi, o, c, along, inw, t) {
   let r = null;
   for (const d of [0, 3, -3]) { r = o === 'h' ? roomAt(fi, along + d, c + inw * 3) : roomAt(fi, c + inw * 3, along + d); if (r) break; }
   if (!r) return along;
-  const a = o === 'h' ? r.x : r.y, len = o === 'h' ? r.w : r.h, m = WALL_T / 2 + FURN[t].w / 2 + 1;
-  return len < m * 2 ? along : clamp(along, a + m, a + len - m);
+  const e = roomEdges(r).find((q) => q.o === o && q.inw === inw && Math.abs(q.c - c) < 2 && along >= q.a - 4 && along <= q.b + 4); if (!e) return along;
+  const m = WALL_T / 2 + FURN[t].w / 2 + 1;
+  return e.b - e.a < m * 2 ? along : clamp(along, e.a + m, e.b - m);
 }
 /* 壁の開口（ドア・窓）と重なっていないか */
 function wallSpotFree(fi, o, c, along, half, y0, y1) {
@@ -625,8 +753,7 @@ function doorZones(fi, room) {
 function furnFits(fi, room, f, opt) {
   opt = opt || {};
   const D = FURN[f.t]; const R = padRect(f);
-  const inner = { x: room.x + WALL_T / 2, y: room.y + WALL_T / 2, w: room.w - WALL_T, h: room.h - WALL_T };
-  if (R.x < inner.x - 0.5 || R.y < inner.y - 0.5 || R.x + R.w > inner.x + inner.w + 0.5 || R.y + R.h > inner.y + inner.h + 0.5) return false;
+  if (!rectInRoom(room, R, WALL_T / 2 - 0.5)) return false;
   if (D.p === 'ceil' || D.p === 'wall') return true;
   const F = plan.floors[fi];
   if (!D.rug) {
@@ -707,17 +834,19 @@ function shade(hex, k) {
 }
 function rrect(c, x, y, w, h, r) { r = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 
+/* 部屋の形の線を引く（strokeやclipの前に呼ぶ） */
+function roomPath(c, r) { c.beginPath(); roomPts(r).forEach(([x, y], i) => { const [sx, sy] = w2s(x, y); if (i) c.lineTo(sx, sy); else c.moveTo(sx, sy); }); c.closePath(); }
 function edRender() {
   const c = ED.ctx; if (!c) return;
   ED.dirty = false;
   c.setTransform(ED.dpr, 0, 0, ED.dpr, 0, 0);
-  c.fillStyle = '#f2f0ea'; c.fillRect(0, 0, ED.cw, ED.ch);
+  c.fillStyle = '#f2f0ea'; c.fillRect(0, 0, ED.cw, ED.ch); c.lineJoin = 'round';
   const s = ED.view.s;
   if (SET.grid) drawGrid(c, s);
   const F = edF();
   if (ED.fi > 0 && SET.ghost) {
     c.save(); c.setLineDash([6, 5]); c.strokeStyle = 'rgba(90,100,120,.45)'; c.lineWidth = 1.2;
-    for (const r of plan.floors[ED.fi - 1].rooms) { const [x, y] = w2s(r.x, r.y); c.strokeRect(x, y, r.w * s, r.h * s); }
+    for (const r of plan.floors[ED.fi - 1].rooms) { roomPath(c, r); c.stroke(); }
     c.restore();
   }
   for (const r of F.rooms) drawRoomFill(c, r, s);
@@ -739,7 +868,7 @@ function edRender() {
     else { const [x0, y0] = w2s(p.c, p.a); c.fillRect(x0 - tt / 2, y0, tt, (p.b - p.a) * s); }
   }
   for (const w of F.windows) { c.globalAlpha = winOnWall(ED.fi, w) ? 1 : 0.3; drawWindow(c, w, s); } c.globalAlpha = 1; // 3Dに出ない窓は薄く
-  for (const d of F.doors) drawDoor(c, d, s);
+  for (const d of F.doors) { c.globalAlpha = doorOnWall(ED.fi, d) ? 1 : 0.3; drawDoor(c, d, s); } c.globalAlpha = 1;
   const order = { floor: 0, surface: 1, wall: 2, ceil: 3 };
   F.furn.filter((f) => !FURN[f.t].rug).sort((a, b) => order[FURN[a.t].p] - order[FURN[b.t].p] || a.e - b.e).forEach((f) => drawFurnTop(c, f));
   for (const r of F.rooms) drawRoomLabel(c, r, s);
@@ -760,7 +889,7 @@ function drawGrid(c, s) {
 }
 function drawRoomFill(c, r, s) {
   const T = ROOM_TYPES[r.type]; const [x, y] = w2s(r.x, r.y); const w = r.w * s, h = r.h * s;
-  c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
+  c.save(); roomPath(c, r); c.clip();
   c.fillStyle = T.c2; c.fillRect(x, y, w, h);
   c.globalAlpha = 0.35; c.fillStyle = r.fc; c.fillRect(x, y, w, h); c.globalAlpha = 1;
   if (r.type === 'void') { c.strokeStyle = 'rgba(120,130,150,.5)'; c.lineWidth = 1; c.beginPath(); for (let k = -h; k < w; k += 12) { c.moveTo(x + k, y + h); c.lineTo(x + k + h, y); } c.stroke(); }
@@ -780,10 +909,10 @@ function drawRoomFill(c, r, s) {
     c.stroke();
   }
   c.restore();
-  if (T.outdoor) { c.save(); c.setLineDash([4, 4]); c.strokeStyle = '#7c8794'; c.strokeRect(x, y, w, h); c.restore(); }
+  if (T.outdoor) { c.save(); c.setLineDash([4, 4]); c.strokeStyle = '#7c8794'; roomPath(c, r); c.stroke(); c.restore(); }
 }
 function drawRoomLabel(c, r, s) {
-  const [x, y] = w2s(r.x + r.w / 2, r.y + r.h / 2); const w = r.w * s, h = r.h * s;
+  const M = roomMain(r); const [x, y] = w2s(M.x + M.w / 2, M.y + M.h / 2); const w = M.w * s, h = M.h * s;
   if (w < 26 || h < 16 || r.name === ' ') return;
   const fs = clamp(Math.min(w, h) * 0.16, 9, 16);
   c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -791,7 +920,7 @@ function drawRoomLabel(c, r, s) {
   c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,.85)'; c.fillStyle = '#3a3f4a';
   const nm = roomName(r); c.strokeText(nm, x, y - fs * 0.45); c.fillText(nm, x, y - fs * 0.45);
   if (r.type !== 'void' && h > fs * 2.6) {
-    c.font = `${fs * 0.78}px sans-serif`; const t = tatami(r.w, r.h); const txt = (t >= 1 ? t.toFixed(1) + '畳 / ' : '') + (r.w * r.h / 10000).toFixed(1) + '㎡';
+    c.font = `${fs * 0.78}px sans-serif`; const A = roomArea(r), t = tatami(A, 1); const txt = (t >= 1 ? t.toFixed(1) + '畳 / ' : '') + (A / 10000).toFixed(1) + '㎡';
     c.strokeText(txt, x, y + fs * 0.65); c.fillStyle = '#6a7080'; c.fillText(txt, x, y + fs * 0.65);
   }
   c.textBaseline = 'alphabetic';
@@ -924,6 +1053,11 @@ function selObj() {
   return list ? list.find((o) => o.id === S.id) || null : null;
 }
 function roomHandles(r) {
+  if (r.pts) { // 形を変えた部屋は、角と辺の真ん中に丸を出す（短い辺は角だけ）
+    const p = roomPts(r), out = p.map(([x, y], i) => ['v' + i, x, y]);
+    for (const e of ptsEdges(p)) { const m = (e.a + e.b) / 2; if ((e.b - e.a) * ED.view.s > 40) out.push(['e' + e.i, e.o === 'h' ? m : e.c, e.o === 'h' ? e.c : m]); }
+    return out;
+  }
   const x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
   return [['nw', x0, y0], ['n', mx, y0], ['ne', x1, y0], ['e', x1, my], ['se', x1, y1], ['s', mx, y1], ['sw', x0, y1], ['w', x0, my]];
 }
@@ -931,10 +1065,15 @@ function drawSelection(c, s) {
   const o = selObj(); if (!o) return; const k = ED.sel.kind;
   c.save(); c.strokeStyle = '#ff7a1a'; c.lineWidth = 2;
   if (k === 'room') {
-    const [x, y] = w2s(o.x, o.y); c.setLineDash([6, 4]); c.strokeRect(x, y, o.w * s, o.h * s); c.setLineDash([]);
+    const [x, y] = w2s(o.x, o.y); c.setLineDash([6, 4]); roomPath(c, o); c.stroke(); c.setLineDash([]);
     for (const [, hx, hy] of roomHandles(o)) { const [px, py] = w2s(hx, hy); c.fillStyle = '#fff'; c.beginPath(); c.arc(px, py, 7, 0, 7); c.fill(); c.stroke(); }
     c.font = 'bold 12px sans-serif'; c.fillStyle = '#ff7a1a'; c.textAlign = 'center';
-    c.fillText(fmtM(o.w), x + o.w * s / 2, y - 10); c.save(); c.translate(x - 10, y + o.h * s / 2); c.rotate(-Math.PI / 2); c.fillText(fmtM(o.h), 0, 0); c.restore();
+    if (!o.pts) { c.fillText(fmtM(o.w), x + o.w * s / 2, y - 10); c.save(); c.translate(x - 10, y + o.h * s / 2); c.rotate(-Math.PI / 2); c.fillText(fmtM(o.h), 0, 0); c.restore(); }
+    else for (const e of roomEdges(o)) { // 辺ごとの長さを外側に書く
+      if ((e.b - e.a) * s < 46) continue; const m = (e.a + e.b) / 2, [px, py] = e.o === 'h' ? w2s(m, e.c) : w2s(e.c, m);
+      c.save(); c.translate(px, py); if (e.o === 'v') c.rotate(-Math.PI / 2); c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,.85)';
+      const dy = -e.inw * 12 + (e.inw > 0 ? 0 : 8); c.strokeText(fmtM(e.b - e.a), 0, dy); c.fillText(fmtM(e.b - e.a), 0, dy); c.restore();
+    }
   } else if (k === 'door' || k === 'win') {
     c.translate(...w2s(o.x, o.y)); if (o.o === 'v') c.rotate(Math.PI / 2); const L = o.w * s; c.strokeRect(-L / 2 - 3, -Math.max(8, WALL_T * s), L + 6, Math.max(16, WALL_T * s * 2));
   } else if (k === 'furn') {
@@ -954,7 +1093,20 @@ function drawPreview(c, s) {
     c.font = 'bold 13px sans-serif'; c.textAlign = 'center'; c.lineWidth = 4; c.strokeStyle = '#fff'; c.fillStyle = '#c25400';
     c.strokeText(txt, x + r.w * s / 2, y - 10); c.fillText(txt, x + r.w * s / 2, y - 10); c.restore();
   }
-  const H = ED.hover; if (!H || A) return;
+  if (A && A.type === 'extend') { // 広げる・へこませる四角
+    const [px, py] = A.edge.o === 'h' ? w2s(A.along, A.edge.c) : w2s(A.edge.c, A.along);
+    c.save();
+    if (A.moved && A.R) {
+      const [x, y] = w2s(A.R.x, A.R.y), col = !A.ok ? '#e23b3b' : A.add ? '#ff7a1a' : '#3d8bfd';
+      c.strokeStyle = col; c.lineWidth = 2; c.setLineDash([6, 4]); c.globalAlpha = 0.16; c.fillStyle = col; c.fillRect(x, y, A.R.w * s, A.R.h * s); c.globalAlpha = 1; c.strokeRect(x, y, A.R.w * s, A.R.h * s); c.setLineDash([]);
+      const txt = A.ok ? `${A.add ? '＋' : '－'} ${fmtM(A.R.w)} × ${fmtM(A.R.h)}` : 'この形にはできないよ';
+      c.font = 'bold 13px sans-serif'; c.textAlign = 'center'; c.lineWidth = 4; c.strokeStyle = '#fff'; c.fillStyle = col; c.strokeText(txt, x + A.R.w * s / 2, y + A.R.h * s / 2); c.fillText(txt, x + A.R.w * s / 2, y + A.R.h * s / 2);
+    }
+    c.fillStyle = '#e23b3b'; c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.arc(px, py, 8, 0, 7); c.fill(); c.stroke(); c.restore();
+  }
+  const H = ED.hover;
+  if (H && H.edge && !A) { const [px, py] = w2s(H.edge[0], H.edge[1]); c.save(); c.fillStyle = 'rgba(226,59,59,.75)'; c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.arc(px, py, 6, 0, 7); c.fill(); c.stroke(); c.restore(); }
+  if (!H || A) return;
   if ((ED.tool === 'door' || ED.tool === 'window') && H.line) {
     const item = previewOpening(H.wx, H.wy); if (!item) return;
     c.save(); c.globalAlpha = 0.55; if (ED.tool === 'door') drawDoor(c, item, s); else drawWindow(c, item, s); c.restore();
@@ -977,6 +1129,99 @@ function normRect(A) {
    ========================================================= */
 const TOOLS = [['select', '👆', '選択'], ['room', '⬛', '部屋'], ['door', '🚪', 'ドア'], ['window', '🪟', '窓'], ['stair', '🪜', '階段'], ['furn', '🛋️', '家具'], ['erase', '🧽', '消す'], ['pan', '✋', '移動']];
 
+/* ---------- 部屋の形を変える（広げる・へこませる） ---------- */
+/* 部屋の線の上か。選んでいる部屋を優先する */
+function edgeHit(wx, wy, px) {
+  const tol = (px || 11) / ED.view.s, S = ED.sel && ED.sel.kind === 'room' ? selObj() : null;
+  for (const r of (S ? [S] : []).concat([...edF().rooms].reverse())) {
+    let best = null, bd = tol;
+    for (const e of roomEdges(r)) { const al = e.o === 'h' ? wx : wy, d = Math.abs((e.o === 'h' ? wy : wx) - e.c); if (d <= bd && al > e.a - tol && al < e.b + tol) { bd = d; best = { room: r, edge: e, along: snapAlong(e, al) }; } }
+    if (best) return best;
+  }
+  return null;
+}
+/* 線の上の位置を、方眼と角にぴったり合わせる */
+function snapAlong(e, v) { const t = 14 / ED.view.s; if (Math.abs(v - e.a) < t) return e.a; if (Math.abs(v - e.b) < t) return e.b; return clamp(snapV(v, SET.snap), e.a, e.b); }
+/* その部屋の壁に付いているドア・窓・壁掛けを覚えておく */
+function collectAttach(r) {
+  const F = edF(), E = roomEdges(r), out = [];
+  for (const o of F.doors.concat(F.windows)) { const al = lineAlong(o), e = E.find((q) => q.o === o.o && Math.abs(q.c - lineCoord(o)) < 1 && al > q.a && al < q.b); if (e) out.push({ o, x: o.x, y: o.y, ori: o.o, inw: e.inw, c: e.c, al, half: o.w / 2, op: true }); }
+  for (const o of F.furn) {
+    if (FURN[o.t].p !== 'wall') continue; const ori = o.r % 2 ? 'v' : 'h', inw = o.r < 2 ? 1 : -1, al = ori === 'h' ? o.x : o.y, c = (ori === 'h' ? o.y : o.x) - inw * (WALL_T / 2 + FURN[o.t].d / 2 + 0.5);
+    if (E.some((q) => q.o === ori && q.inw === inw && Math.abs(q.c - c) < 2 && al > q.a && al < q.b)) out.push({ o, x: o.x, y: o.y, ori, inw, c, al, half: FURN[o.t].w / 2 });
+  }
+  return out;
+}
+/* 壁が動いたら、付いていたものも一緒に動かす（元の場所に壁が残っていればそのまま） */
+function refitAttach(r, att) {
+  const E = roomEdges(r), fits = (t, q, m) => t.al - t.half > q.a + m && t.al + t.half < q.b - m;
+  for (const t of att) {
+    t.o.x = t.x; t.o.y = t.y;
+    if (t.op) { const at = (d) => (t.ori === 'h' ? wallKind(roomAt(ED.fi, t.al + d, t.c - 1), roomAt(ED.fi, t.al + d, t.c + 1)) : wallKind(roomAt(ED.fi, t.c - 1, t.al + d), roomAt(ED.fi, t.c + 1, t.al + d))); if ([-t.half + 2, 0, t.half - 2].every((d) => at(d) !== 'none')) continue; }
+    else if (E.some((q) => q.o === t.ori && q.inw === t.inw && Math.abs(q.c - t.c) < 2 && t.al > q.a && t.al < q.b)) continue;
+    const c = E.filter((q) => q.o === t.ori && q.inw === t.inw && fits(t, q, 2)).sort((a, b) => Math.abs(a.c - t.c) - Math.abs(b.c - t.c))[0];
+    if (!c) continue; if (t.ori === 'h') t.o.y = t.y + c.c - t.c; else t.o.x = t.x + c.c - t.c;
+  }
+}
+function startExtend(hit, p) {
+  closeShapeMenu(); ED.sel = { kind: 'room', id: hit.room.id }; ED.hover = null; renderProps();
+  ED.act = { type: 'extend', room: hit.room, edge: hit.edge, along: hit.along, orig: roomPts(hit.room), att: collectAttach(hit.room), sx: p.x, sy: p.y, moved: false, R: null, ok: true, add: true };
+  ED.dirty = true;
+}
+function updateExtend(A, wx, wy) {
+  const E = A.edge, h = E.o === 'h', MINW = Math.max(MIN_ROOM + 0.5, 45.5);
+  const raw = h ? wx : wy, c1 = snapV(h ? wy : wx, SET.snap);
+  let a0 = A.along, a1 = Math.abs(raw - E.a) < 14 / ED.view.s ? E.a : Math.abs(raw - E.b) < 14 / ED.view.s ? E.b : snapV(raw, SET.snap);
+  if (Math.abs(a1 - a0) < MINW) { // ほぼまっすぐ引いた時は、最小の幅で作る
+    const dir = a0 <= E.a + 0.5 ? 1 : a0 >= E.b - 0.5 ? -1 : raw >= a0 ? 1 : -1; a1 = a0 + dir * MINW;
+    if (a1 > E.b) { a1 = E.b; a0 = Math.max(E.a, a1 - MINW); } else if (a1 < E.a) { a1 = E.a; a0 = Math.min(E.b, a1 + MINW); }
+  }
+  setShape(A.room, A.orig); A.R = null; A.ok = true;
+  if (Math.abs(c1 - E.c) >= MIN_STEP) {
+    const lo = Math.min(a0, a1), hi = Math.max(a0, a1), c0 = Math.min(c1, E.c), d = Math.abs(c1 - E.c);
+    A.R = h ? { x: lo, y: c0, w: hi - lo, h: d } : { x: c0, y: lo, w: d, h: hi - lo }; A.add = (c1 - E.c) * E.inw < 0;
+    const np = polyRect(A.orig, A.R, A.add); A.ok = !!np; if (np) setShape(A.room, np);
+  }
+  refitAttach(A.room, A.att);
+}
+/* 角・辺の丸を動かした時の新しい形 */
+function reshape(P, h, sx, sy) {
+  const n = P.length, i = Number(h.slice(1)), p = P.map((q) => q.slice());
+  const move = (k, v) => { // k番目の辺を動かす。となりの角とほぼ同じ位置なら、ぴったりそろえる
+    const a = p[k], b = p[(k + 1) % n], ax = P[k][1] === P[(k + 1) % n][1] ? 1 : 0;
+    for (const s of [P[(k + n - 1) % n][ax], P[(k + 2) % n][ax]]) if (Math.abs(v - s) < MIN_STEP) v = s;
+    a[ax] = v; b[ax] = v;
+  };
+  const val = (k) => (P[k][1] === P[(k + 1) % n][1] ? sy : sx);
+  if (h[0] === 'e') move(i, val(i)); else { const k = (i + n - 1) % n; move(k, val(k)); move(i, val(i)); }
+  const q = cleanPts(p); return shapeOk(q) ? q : null;
+}
+function closeShapeMenu() { const m = $('shapeMenu'); if (m) m.classList.remove('show'); }
+/* 線の上を右クリック・長押しした時のメニュー */
+function openShapeMenu(A, p) {
+  const m = $('shapeMenu'), E = A.edge, h = E.o === 'h', r = A.room, L = E.b - E.a, step = Math.max(MOD, SET.snap);
+  const items = [], big = MIN_ROOM + 0.5;
+  if (A.along - E.a >= big && E.b - A.along >= big) items.push(['a', h ? '⬅ ここから左を広げる' : '⬆ ここから上を広げる'], ['b', h ? '➡ ここから右を広げる' : '⬇ ここから下を広げる']);
+  items.push(['all', '↔ この線をまるごと広げる']);
+  if (L >= big * 2) items.push(['bump', '➕ ここに出っ張りを作る'], ['dent', '➖ ここをへこませる']);
+  if (r.pts) items.push(['rect', '⬛ 四角い部屋に戻す']);
+  m.innerHTML = `<b>${esc(roomName(r))}の形</b>` + items.map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('') + '<small>線の上から直接ドラッグしても作れるよ</small>';
+  m.classList.add('show'); const openT = performance.now();
+  m.style.left = clamp(p.x + 10, 6, Math.max(6, ED.cw - m.offsetWidth - 6)) + 'px'; m.style.top = clamp(p.y + 10, 6, Math.max(6, ED.ch - m.offsetHeight - 6)) + 'px';
+  m.onclick = (e) => {
+    if (performance.now() - openT < 350) return; // 長押しを離した時の指で押されないように
+    const b = e.target.closest('button'); if (!b) return; const k = b.dataset.k; closeShapeMenu();
+    const half = Math.min(MOD, L / 2 - 0.5), mid = clamp(A.along, E.a + half, E.b - half);
+    const span = k === 'a' ? [E.a, A.along] : k === 'b' ? [A.along, E.b] : k === 'all' ? [E.a, E.b] : [mid - half, mid + half];
+    let np = null, add = k !== 'dent';
+    if (k === 'rect') np = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
+    else for (const d of [step, MIN_ROOM + 0.5]) { const c1 = E.c - E.inw * d * (add ? 1 : -1), c0 = Math.min(c1, E.c); np = polyRect(A.orig, h ? { x: span[0], y: c0, w: span[1] - span[0], h: d } : { x: c0, y: span[0], w: d, h: span[1] - span[0] }, add); if (np) break; }
+    if (!np) { toast('ここではその形にできないよ'); se('error'); return; }
+    setShape(r, np); refitAttach(r, A.att); se('place'); commit(); renderProps(); ED.dirty = true;
+    toast(k === 'rect' ? '四角い部屋に戻したよ' : '白い丸をドラッグすると、大きさを変えられるよ', 2400);
+  };
+}
+
 function ptrPos(e) { const r = ED.cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, type: e.pointerType }; }
 function edInit() {
   ED.cv = $('plan'); ED.ctx = ED.cv.getContext('2d');
@@ -986,6 +1231,7 @@ function edInit() {
   cv.addEventListener('pointerup', edUp);
   cv.addEventListener('pointercancel', edUp);
   cv.addEventListener('pointerleave', () => { ED.hover = null; ED.dirty = true; });
+  $('shapeMenu').addEventListener('contextmenu', (e) => e.preventDefault());
   cv.addEventListener('wheel', edWheel, { passive: false });
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   if (window.ResizeObserver) new ResizeObserver(edResize).observe($('canvasWrap'));
@@ -999,7 +1245,7 @@ function edInit() {
   (function loop() { requestAnimationFrame(loop); if (ED.active && ED.dirty) edRender(); })();
 }
 function edDown(e) {
-  e.preventDefault(); audioInit();
+  e.preventDefault(); audioInit(); clearTimeout(ED.lp); closeShapeMenu();
   try { ED.cv.setPointerCapture(e.pointerId); } catch (_) {}
   const p = ptrPos(e); ED.ptrs.set(e.pointerId, p);
   if (ED.ptrs.size === 2) {
@@ -1010,10 +1256,19 @@ function edDown(e) {
   }
   if (ED.ptrs.size > 2) return;
   const [wx, wy] = s2w(p.x, p.y);
+  if (ED.shapeArm && e.button === 0) { ED.shapeArm = false; const hit = edgeHit(wx, wy, 22); if (hit) startExtend(hit, p); else toast('部屋の線の上から始めてね'); return; }
+  if (ED.tool === 'select' || ED.tool === 'room') {
+    if (e.button === 2) { const hit = edgeHit(wx, wy, 11); if (hit) { startExtend(hit, p); return; } }
+    else if (e.pointerType !== 'mouse' && !ED.spaceHeld) { // 長押し
+      const S = ED.sel && ED.sel.kind === 'room' ? selObj() : null, onH = ED.tool === 'select' && S && roomHandles(S).some(([, hx, hy]) => { const [px, py] = w2s(hx, hy); return Math.hypot(px - p.x, py - p.y) < 16; });
+      const hit = onH ? null : edgeHit(wx, wy, 16);
+      if (hit) ED.lp = setTimeout(() => { if (ED.ptrs.size !== 1 || ED.pinch || (ED.act && ED.act.moved)) return; startExtend(hit, p); se('ui'); if (navigator.vibrate) navigator.vibrate(15); }, 450);
+    }
+  }
   if (e.button === 1 || e.button === 2 || ED.tool === 'pan' || ED.spaceHeld) { ED.act = { type: 'pan', sx: p.x, sy: p.y, vx: ED.view.x, vy: ED.view.y }; return; }
   if (ED.tool === 'select') {
     const S = selObj();
-    if (S && ED.sel.kind === 'room') for (const [h, hx, hy] of roomHandles(S)) { const [px, py] = w2s(hx, hy); if (Math.hypot(px - p.x, py - p.y) < 16) { ED.act = { type: 'resize', h, sx: p.x, sy: p.y, orig: rectOf(S), moved: false }; return; } }
+    if (S && ED.sel.kind === 'room') { const near = roomHandles(S).map(([h, hx, hy]) => { const [px, py] = w2s(hx, hy); return [h, Math.hypot(px - p.x, py - p.y)]; }).sort((a, b) => a[1] - b[1])[0]; if (near && near[1] < 16) { ED.act = { type: 'resize', h: near[0], sx: p.x, sy: p.y, orig: rectOf(S), pts: S.pts ? roomPts(S) : null, att: collectAttach(S), moved: false }; return; } }
     const hit = hitTest(wx, wy);
     if (hit) {
       const same = ED.sel && ED.sel.id === hit.id; ED.sel = hit; const o = selObj();
@@ -1038,17 +1293,18 @@ function edMove(e) {
   }
   const [wx, wy] = s2w(p.x, p.y); const A = ED.act;
   if (!A) { if (p.type === 'mouse') updateHover(wx, wy); return; }
-  const dpx = Math.hypot(p.x - A.sx, p.y - A.sy);
+  const dpx = Math.hypot(p.x - A.sx, p.y - A.sy); if (dpx > 8) clearTimeout(ED.lp);
   if (A.type === 'tap' && dpx > 9) A.type = 'pan';
   switch (A.type) {
     case 'pan': ED.view.x = A.vx - (p.x - A.sx) / ED.view.s; ED.view.y = A.vy - (p.y - A.sy) / ED.view.s; ED.dirty = true; break;
     case 'newRoom': A.x1 = snapV(wx, SET.snap); A.y1 = snapV(wy, SET.snap); if (dpx > 4) A.moved = true; ED.dirty = true; break;
     case 'move': if (!A.moved && dpx < 6) return; A.moved = true; doMove(A, wx, wy); ED.dirty = true; break;
     case 'resize': doResize(A, wx, wy); A.moved = true; ED.dirty = true; break;
+    case 'extend': if (!A.moved && dpx < 8) return; A.moved = true; updateExtend(A, wx, wy); ED.dirty = true; break;
   }
 }
 function edUp(e) {
-  const p = ED.ptrs.get(e.pointerId) || ptrPos(e); ED.ptrs.delete(e.pointerId);
+  const p = ED.ptrs.get(e.pointerId) || ptrPos(e); ED.ptrs.delete(e.pointerId); clearTimeout(ED.lp);
   if (ED.pinch) { if (ED.ptrs.size < 2) { ED.pinch = null; ED.act = null; ED.ptrs.clear(); } return; }
   const A = ED.act; ED.act = null; if (!A) return;
   const [wx, wy] = s2w(p.x, p.y);
@@ -1057,12 +1313,19 @@ function edUp(e) {
     if (r.w >= 45 && r.h >= 45) { const R = mkRoom(ED.roomType, r.x, r.y, r.w, r.h); edF().rooms.push(R); ED.sel = { kind: 'room', id: R.id }; se('place'); commit(); renderProps(); }
     else { const hit = hitTest(wx, wy); ED.sel = hit; renderProps(); }
   } else if (A.type === 'move' || A.type === 'resize') { if (A.moved) { commit(); renderProps(); } }
+  else if (A.type === 'extend') {
+    if (e.type === 'pointercancel') cancelExtend(A);
+    else if (!A.moved) openShapeMenu(A, p);
+    else if (!A.ok) { cancelExtend(A); toast('その形にはできないよ（細すぎるか、途中で切れちゃう）', 2400); se('error'); }
+    else if (A.R) { se('place'); commit(); renderProps(); }
+  }
   else if (A.type === 'tap') doTap(A.wx, A.wy);
   ED.dirty = true;
 }
-function finishAct() { const A = ED.act; ED.act = null; if (A && (A.type === 'move' || A.type === 'resize') && A.moved) commit(); ED.dirty = true; }
+function cancelExtend(A) { setShape(A.room, A.orig); refitAttach(A.room, A.att); ED.dirty = true; }
+function finishAct() { const A = ED.act; ED.act = null; clearTimeout(ED.lp); if (A && A.type === 'extend' && A.moved) cancelExtend(A); if (A && (A.type === 'move' || A.type === 'resize') && A.moved) commit(); ED.dirty = true; }
 function edWheel(e) {
-  e.preventDefault(); const p = ptrPos(e); const [wx, wy] = s2w(p.x, p.y);
+  e.preventDefault(); closeShapeMenu(); const p = ptrPos(e); const [wx, wy] = s2w(p.x, p.y);
   ED.view.s = clamp(ED.view.s * Math.exp(-e.deltaY * 0.0015), 0.05, 4);
   ED.view.x = wx - (p.x - ED.cw / 2) / ED.view.s; ED.view.y = wy - (p.y - ED.ch / 2) / ED.view.s; ED.dirty = true;
 }
@@ -1071,7 +1334,12 @@ function updateHover(wx, wy) {
   const t = ED.tool;
   if (t === 'door' || t === 'window') ED.hover = { wx, wy, line: !!nearestLine(ED.fi, wx, wy, 40 / ED.view.s + 15) };
   else if (t === 'furn') ED.hover = { wx, wy, f: makeFurnAt(ED.furnType, wx, wy) };
-  else ED.hover = null;
+  else { // 選んでいる部屋の線の上では「ここから形を変えられる」印を出す
+    const S = (t === 'select' || t === 'room') && ED.sel && ED.sel.kind === 'room' ? selObj() : null; let edge = null;
+    if (S && !roomHandles(S).some(([, hx, hy]) => Math.hypot(hx - wx, hy - wy) * ED.view.s < 16)) { const h = edgeHit(wx, wy, 9); if (h && h.room === S) edge = h.edge.o === 'h' ? [h.along, h.edge.c] : [h.edge.c, h.along]; }
+    if (!edge && !ED.hover) return;
+    ED.hover = edge ? { wx, wy, edge } : null;
+  }
   ED.dirty = true;
 }
 function hitTest(wx, wy) {
@@ -1096,8 +1364,8 @@ function onOpening(d, wx, wy, tol) { const al = d.o === 'h' ? wx : wy, pp = d.o 
 function collectCarry(kind, o) {
   const F = edF(), out = [];
   if (kind === 'room') {
-    for (const f of F.furn) if (inRect(f.x, f.y, o, -1)) out.push({ o: f, x: f.x, y: f.y });
-    for (const s of F.stairs) if (inRect(s.x, s.y, o, -1)) out.push({ o: s, x: s.x, y: s.y });
+    for (const f of F.furn) if (inRoom(o, f.x, f.y)) out.push({ o: f, x: f.x, y: f.y });
+    for (const s of F.stairs) if (inRoom(o, s.x, s.y)) out.push({ o: s, x: s.x, y: s.y });
     for (const d of F.doors.concat(F.windows)) { const onEdge = roomEdges(o).some((e) => e.o === d.o && Math.abs(e.c - lineCoord(d)) < 1 && lineAlong(d) > e.a && lineAlong(d) < e.b); if (onEdge) out.push({ o: d, x: d.x, y: d.y }); }
   } else if (kind === 'furn' && FURN[o.t].srf) {
     const R = furnRect(o); for (const f of F.furn) if (f.id !== o.id && f.e > 0 && FURN[f.t].p === 'surface' && inRect(f.x, f.y, R)) out.push({ o: f, x: f.x, y: f.y });
@@ -1131,10 +1399,11 @@ function doMove(A, wx, wy) {
 }
 function doResize(A, wx, wy) {
   const o = selObj(); if (!o) return; const R = A.orig;
+  if (A.pts) { const np = reshape(A.pts, A.h, snapV(wx, SET.snap), snapV(wy, SET.snap)); if (np) { setShape(o, np); refitAttach(o, A.att); } return; }
   let x0 = R.x, y0 = R.y, x1 = R.x + R.w, y1 = R.y + R.h; const sx = snapV(wx, SET.snap), sy = snapV(wy, SET.snap);
   if (A.h.includes('w')) x0 = Math.min(sx, x1 - 45); if (A.h.includes('e')) x1 = Math.max(sx, x0 + 45);
   if (A.h.includes('n')) y0 = Math.min(sy, y1 - 45); if (A.h.includes('s')) y1 = Math.max(sy, y0 + 45);
-  o.x = x0; o.y = y0; o.w = x1 - x0; o.h = y1 - y0;
+  o.x = x0; o.y = y0; o.w = x1 - x0; o.h = y1 - y0; refitAttach(o, A.att);
 }
 function previewOpening(wx, wy) {
   const nl = nearestLine(ED.fi, wx, wy, 40 / ED.view.s + 15); if (!nl) return null; const l = nl.line;
@@ -1214,11 +1483,11 @@ function renderToolbar() {
     setTool(t);
   });
 }
-function setTool(t) { ED.tool = t; ED.hover = null; if (t !== 'select') { ED.sel = null; renderProps(); } renderToolbar(); renderPalette(); se('ui'); ED.dirty = true; }
+function setTool(t) { ED.tool = t; ED.hover = null; ED.shapeArm = false; closeShapeMenu(); if (t !== 'select') { ED.sel = null; renderProps(); } renderToolbar(); renderPalette(); se('ui'); ED.dirty = true; }
 function renderPalette() {
   const t = ED.tool; let h = '';
   const help = (s) => `<p class="help">${s}</p>`;
-  if (t === 'select') h = help('タップで選んで、ドラッグで動かせるよ。部屋は白い丸で大きさを変えられる。2本指でズーム。') + snapUI();
+  if (t === 'select') h = help('タップで選んで、ドラッグで動かせるよ。部屋は白い丸で大きさを変えられる。2本指でズーム。') + help('<b>部屋の形</b>：部屋の線の上を<b>右クリック</b>（スマホは<b>長押し</b>）するとメニューが出るよ。そのままドラッグすると、外側は広がって、内側はへこむ。') + snapUI();
   else if (t === 'room') h = `<div class="pal-title">部屋の種類 <small>（ドラッグで描く）</small></div><div class="chips">` + ROOM_ORDER.map((k) => `<button class="chip${ED.roomType === k ? ' on' : ''}" data-room="${k}"><i style="background:${ROOM_TYPES[k].c2};border-color:${shade(ROOM_TYPES[k].fc, -0.2)}"></i>${ROOM_TYPES[k].n}</button>`).join('') + '</div>' + snapUI();
   else if (t === 'door') h = `<div class="pal-title">ドアの種類 <small>（壁をタップ）</small></div><div class="chips">` + Object.entries(DOOR_KINDS).map(([k, d]) => `<button class="chip${ED.doorKind === k ? ' on' : ''}" data-door="${k}">${d.i} ${d.n}</button>`).join('') + '</div>';
   else if (t === 'window') h = `<div class="pal-title">窓の種類 <small>（壁をタップ）</small></div><div class="chips">` + Object.entries(WIN_KINDS).map(([k, d]) => `<button class="chip${ED.winKind === k ? ' on' : ''}" data-win="${k}">${d.n}</button>`).join('') + '</div>';
@@ -1259,8 +1528,10 @@ function renderProps() {
     h = head('部屋：' + esc(roomName(o)))
       + `<div class="chips small">${ROOM_ORDER.map((t) => `<button class="chip${o.type === t ? ' on' : ''}" data-rtype="${t}"><i style="background:${ROOM_TYPES[t].c2}"></i>${ROOM_TYPES[t].n}</button>`).join('')}</div>`
       + `<div class="prow"><label>名前</label><input type="text" data-f="name" maxlength="20" placeholder="${ROOM_TYPES[o.type].n}" value="${esc(o.name || '')}"></div>`
-      + `<div class="prow"><label>幅</label><input type="number" data-f="w" value="${Math.round(o.w)}" min="45" step="1">cm <label>奥行</label><input type="number" data-f="h" value="${Math.round(o.h)}" min="45" step="1">cm</div>`
-      + `<div class="pinfo">${tatami(o.w, o.h).toFixed(1)}畳 / ${(o.w * o.h / 10000).toFixed(2)}㎡</div>`
+      + (o.pts ? `<div class="pinfo">外枠：幅${Math.round(o.w)}cm × 奥行${Math.round(o.h)}cm（角が${o.pts.length}個）</div>`
+        : `<div class="prow"><label>幅</label><input type="number" data-f="w" value="${Math.round(o.w)}" min="45" step="1">cm <label>奥行</label><input type="number" data-f="h" value="${Math.round(o.h)}" min="45" step="1">cm</div>`)
+      + `<div class="pinfo">${tatami(roomArea(o), 1).toFixed(1)}畳 / ${(roomArea(o) / 10000).toFixed(2)}㎡</div>`
+      + `<div class="pbtns"><button data-a="shape">📐 広げる・へこませる</button>${o.pts ? '<button data-a="torect">⬛ 四角に戻す</button>' : ''}</div>`
       + `<div class="plabel">床の色</div>${swatches(SW_FLOOR, o.fc, 'fc')}<div class="plabel">壁の色</div>${swatches(SW_WALL, o.wc, 'wc')}`
       + btns(`<button data-a="dup">⧉ 複製</button>`);
   } else if (k === 'door') {
@@ -1296,6 +1567,8 @@ function propsClick(e) {
   const a = b.dataset.a;
   if (a === 'close') { ED.sel = null; renderProps(); ED.dirty = true; return; }
   if (a === 'del') { deleteItem(ED.sel); se('remove'); commit(); ED.dirty = true; return; }
+  if (a === 'shape') { ED.shapeArm = true; se('ui'); toast('部屋の線の上からドラッグしてね（外側で広がる・内側でへこむ）', 3200); return; }
+  if (a === 'torect') { const att = collectAttach(o); setShape(o, [[o.x, o.y], [o.x + o.w, o.y], [o.x + o.w, o.y + o.h], [o.x, o.y + o.h]]); refitAttach(o, att); se('ui'); commit(); renderProps(); ED.dirty = true; return; }
   if (a === 'rot') { rotateSel(); renderProps(); return; }
   if (a === 'hinge') { o.hinge ^= 1; se('ui'); commit(); ED.dirty = true; return; }
   if (a === 'side') { o.side ^= 1; se('ui'); commit(); ED.dirty = true; return; }
@@ -1320,7 +1593,7 @@ function propsChange(e) {
   const t = e.target; const o = selObj(); if (!o) return; const f = t.dataset.f;
   if (t.dataset.colin) { setColor(o, t.dataset.colin, t.value); renderProps(); return; }
   if (f === 'name') { o.name = t.value.trim().slice(0, 20); commit(); ED.dirty = true; return; }
-  if (f === 'w' || f === 'h') { const v = clamp(Number(t.value) || 45, 45, 5000); o[f] = v; commit(); renderProps(); ED.dirty = true; return; }
+  if (f === 'w' || f === 'h') { const v = clamp(Number(t.value) || 45, 45, 5000), att = collectAttach(o); o[f] = v; refitAttach(o, att); commit(); renderProps(); ED.dirty = true; return; }
   if (f === 'dw' || f === 'ww') { o.w = Number(t.value); commit(); ED.dirty = true; return; }
   if (f === 'sl') { o.l = Number(t.value); commit(); ED.dirty = true; return; }
   if (f === 'sw') { o.w = Number(t.value); commit(); ED.dirty = true; return; }
@@ -1342,12 +1615,12 @@ function renderFloorTabs() {
 }
 function updateAreaInfo() {
   let tot = 0, cur = 0;
-  for (let fi = 0; fi < plan.floorCount; fi++) for (const r of plan.floors[fi].rooms) { if (isOpenT(r.type)) continue; const a = r.w * r.h / 10000; tot += a; if (fi === ED.fi) cur += a; }
+  for (let fi = 0; fi < plan.floorCount; fi++) for (const r of plan.floors[fi].rooms) { if (isOpenT(r.type)) continue; const a = roomArea(r) / 10000; tot += a; if (fi === ED.fi) cur += a; }
   $('areaInfo').textContent = `${ED.fi + 1}F ${cur.toFixed(1)}㎡（${(cur / 1.62).toFixed(1)}畳） / 延床 ${tot.toFixed(1)}㎡`;
   $('planName').textContent = plan.name || '';
 }
 function onPlanChanged() { ED.dirty = true; updateAreaInfo(); }
-function onPlanReplaced() { if (ED.fi >= plan.floorCount) ED.fi = plan.floorCount - 1; if (!selObj()) ED.sel = null; renderProps(); renderFloorTabs(); ED.dirty = true; }
+function onPlanReplaced() { closeShapeMenu(); ED.act = null; if (ED.fi >= plan.floorCount) ED.fi = plan.floorCount - 1; if (!selObj()) ED.sel = null; renderProps(); renderFloorTabs(); ED.dirty = true; }
 
 /* =========================================================
    おまかせ自動生成
@@ -1708,7 +1981,7 @@ function centerCands(a, rot) {
   return out;
 }
 function local2w(f, lx, lz) { const t = f.r * Math.PI / 2, c = Math.cos(t), s = Math.sin(t); return { x: f.x + lx * c + lz * s, y: f.y - lx * s + lz * c }; }
-function insideInner(fi, room, f) { const R = furnRect(f); return R.x >= room.x + WALL_T / 2 - 0.5 && R.y >= room.y + WALL_T / 2 - 0.5 && R.x + R.w <= room.x + room.w - WALL_T / 2 + 0.5 && R.y + R.h <= room.y + room.h - WALL_T / 2 + 0.5 && !doorZones(fi, room).some((z) => rectsOverlap(R, z, 1)); }
+function insideInner(fi, room, f) { const R = furnRect(f); return rectInRoom(room, R, WALL_T / 2 - 0.5) && !doorZones(fi, room).some((z) => rectsOverlap(R, z, 1)); }
 /* イスや座布団を置く。under（机など）の下にもぐるのはOK、ほかの家具とは重ねない */
 function pushIf(fi, room, f, under) {
   if (!insideInner(fi, room, f)) return null;
@@ -2545,7 +2818,7 @@ function buildFloor3D(fi) {
       bb.userData.zp = 3;
     }
   }
-  for (const d of F.doors) buildDoor3D(fi, d);
+  for (const d of F.doors) if (doorOnWall(fi, d)) buildDoor3D(fi, d);
   for (const w of F.windows) if (winOnWall(fi, w)) buildWindow3D(fi, w);
   for (const s of F.stairs) if (fi + 1 < plan.floorCount) buildStairs3D(fi, s);
   if (fi > 0) for (const s of plan.floors[fi - 1].stairs) buildHoleRails(fi, s);
@@ -2749,9 +3022,9 @@ function placePlayer() {
   if (L) { const g = groundAt(L.x, L.z, L.y + 0.05); if (Math.abs(g - L.y) < 0.1 && W3.floorRects.some((r) => L.x > r.x0 && L.x < r.x1 && L.z > r.z0 && L.z < r.z1)) { Object.assign(PL, { x: L.x, y: g, z: L.z, yaw: L.yaw, pitch: 0, mode: 'walk', vy: 0 }); return; } }
   const F = plan.floors[0]; const rooms = F.rooms.length ? F.rooms : plan.floors.find((f) => f.rooms.length).rooms;
   const ent = rooms.find((r) => r.type === 'entrance') || rooms.find((r) => !isOpenT(r.type)) || rooms[0];
-  let cx = 0, cz = 0; for (const r of rooms) { cx += r.x + r.w / 2; cz += r.y + r.h / 2; } cx /= rooms.length; cz /= rooms.length;
+  let cx = 0, cz = 0; for (const r of rooms) { const M = roomMain(r); cx += M.x + M.w / 2; cz += M.y + M.h / 2; } cx /= rooms.length; cz /= rooms.length;
   const efi = plan.floors.findIndex((f) => f.rooms.includes(ent));
-  PL.x = cm(ent.x + ent.w / 2); PL.z = cm(ent.y + ent.h / 2); PL.y = groundAt(PL.x, PL.z, cm(Math.max(0, efi) * FH) + 0.05);
+  const EM = roomMain(ent); PL.x = cm(EM.x + EM.w / 2); PL.z = cm(EM.y + EM.h / 2); PL.y = groundAt(PL.x, PL.z, cm(Math.max(0, efi) * FH) + 0.05);
   const dx = cm(cx) - PL.x, dz = cm(cz) - PL.z; PL.yaw = Math.atan2(-dx, -dz); PL.pitch = 0; PL.mode = 'walk'; PL.vy = 0;
 }
 
@@ -3132,7 +3405,7 @@ function keyEd(e) {
   if (mod && c === 'KeyY') { e.preventDefault(); redo(); return; }
   if (mod) return;
   if (c === 'Delete' || c === 'Backspace') { if (ED.sel) { e.preventDefault(); deleteItem(ED.sel); se('remove'); commit(); ED.dirty = true; } return; }
-  if (c === 'Escape') { ED.sel = null; renderProps(); ED.dirty = true; return; }
+  if (c === 'Escape') { closeShapeMenu(); ED.shapeArm = false; if (ED.act && ED.act.type === 'extend') { cancelExtend(ED.act); ED.act = null; } ED.sel = null; renderProps(); ED.dirty = true; return; }
   if (c === 'KeyR') { rotateSel(); renderProps(); return; }
   if (c === 'Space') { ED.spaceHeld = true; e.preventDefault(); return; }
   if (c === 'Enter') { enterWalk(); return; }
@@ -3210,7 +3483,7 @@ function settingsModal() {
 function helpModal() {
   openModal(`<h2>操作説明</h2>
     <h3>📐 図面</h3>
-    <ul><li><b>部屋</b>：種類を選んでドラッグで描く。白い丸で大きさを変える</li><li><b>ドア・窓</b>：部屋のふち（壁）をタップ。ドアは開き戸・引き戸・引き違い・ガラス戸・開口</li>
+    <ul><li><b>部屋</b>：種類を選んでドラッグで描く。白い丸で大きさを変える</li><li><b>部屋の形</b>：部屋の線の上を右クリック（スマホは長押し）でメニュー。そのままドラッグすると、外側は広がって内側はへこむ（L字やコの字も作れる）</li><li><b>ドア・窓</b>：部屋のふち（壁）をタップ。ドアは開き戸・引き戸・引き違い・ガラス戸・開口</li>
     <li><b>階段</b>：置いた階の上の階に自動で穴があく（階数は上の「階数」で1〜3階）</li><li><b>家具</b>：タップで置く。天井の照明を置くと、壁にスイッチが自動で付く</li>
     <li>2本指でズーム・移動。PCはホイールでズーム、右ドラッグで移動</li><li>PC：Delete 削除 / R 回転 / Ctrl+Z 元に戻す / 矢印キーで微調整 / Enterで3D</li></ul>
     <h3>🚶 3D（身長175cmの目線）</h3>
